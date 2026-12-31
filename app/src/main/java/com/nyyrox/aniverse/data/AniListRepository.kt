@@ -31,11 +31,15 @@ class AniListRepository {
 
     companion object {
         private const val API_URL = "https://graphql.anilist.co"
+        private const val ANILIST_VERCEL_PROXY = "https://aniversee.vercel.app/api/anilist"
+        private const val ANILIST_ZENKAI_PROXY = "https://zenkai.cfd/api/anilist"
         private const val TMDB_VERCEL = "https://aniversee.vercel.app/api/tmdb"
         private const val ANIMAP_BASE = "https://animap.id/api/map/tmdb"
         private const val TMDB_IMG = "https://image.tmdb.org/t/p"
         private const val CACHE_TTL_MS = 5 * 60 * 1000L
         private const val MIN_REQUEST_SPACING_MS = 110L
+        private val vercelAniSkipUntilMs = AtomicLong(0L)
+        private val zenkaiAniSkipUntilMs = AtomicLong(0L)
 
         private val sharedClient: OkHttpClient by lazy {
             OkHttpClient.Builder()
@@ -70,6 +74,43 @@ class AniListRepository {
                 .put("query", query)
                 .put("variables", variables)
                 .toString()
+
+            val nowProxy = System.currentTimeMillis()
+            val proxyCandidates = listOf(
+                Triple(ANILIST_VERCEL_PROXY, vercelAniSkipUntilMs, false),
+                Triple(ANILIST_ZENKAI_PROXY, zenkaiAniSkipUntilMs, true)
+            )
+            for ((proxyUrl, skipAt, useBarrier) in proxyCandidates) {
+                if (nowProxy < skipAt.get()) continue
+                val hit = runCatching {
+                    val req = Request.Builder()
+                        .url(proxyUrl)
+                        .post(payloadStr.toRequestBody("application/json".toMediaType()))
+                        .addHeader("Accept", "application/json")
+                        .addHeader("Content-Type", "application/json")
+                        .addHeader("User-Agent", "Zenkai/1.6.5 (Android; Mobile)")
+                        .apply {
+                            if (useBarrier) {
+                                addHeader("X-Zenkai-Barrier", "zenkai-barrier-apk-2026-v1")
+                                addHeader("X-Zenkai-Client", "Zenkai-Android-v1.6.5")
+                            }
+                        }
+                        .build()
+                    client.newCall(req).execute().use { resp ->
+                        if (resp.isSuccessful) {
+                            val raw = resp.body.string()
+                            if (raw.trimStart().startsWith("{")) {
+                                val json = JSONObject(raw)
+                                if (json.has("data") && !json.isNull("data")) return@use json
+                            }
+                        } else if (resp.code == 403 || resp.code == 404 || resp.code == 405) {
+                            skipAt.set(System.currentTimeMillis() + 10 * 60_000L)
+                        }
+                        null
+                    }
+                }.getOrNull()
+                if (hit != null) return@withContext hit
+            }
 
             var lastError: Throwable? = null
             val backoffMs = longArrayOf(650L, 1500L, 2800L)
@@ -1483,6 +1524,111 @@ class AniListRepository {
                 for (i in 0 until mediaArr.length()) {
                     val m = mediaArr.optJSONObject(i) ?: continue
                     add(parseMangaCard(m))
+                }
+            }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    private fun parseNovelItem(m: JSONObject): com.nyyrox.aniverse.data.novel.NovelItem {
+        val id = m.optInt("id", 0)
+        val tObj = m.optJSONObject("title")
+        val title = tObj?.optString("english")?.takeIf { it.isNotBlank() && it != "null" }
+            ?: tObj?.optString("userPreferred")?.takeIf { it.isNotBlank() && it != "null" }
+            ?: tObj?.optString("romaji")?.takeIf { it.isNotBlank() && it != "null" }
+            ?: "Unknown Novel"
+        val cover = m.optJSONObject("coverImage")?.let { c ->
+            c.optString("extraLarge").takeIf { it.isNotBlank() && it != "null" }
+                ?: c.optString("large").takeIf { it.isNotBlank() && it != "null" }
+                ?: c.optString("medium")
+        } ?: ""
+        val score = m.optInt("averageScore", 0)
+        val rating = if (score > 0) String.format(java.util.Locale.US, "%.1f", score / 10.0) else null
+        val chapters = m.optInt("chapters", 0)
+        val stats = buildList {
+            if (score > 0) add("${score}%")
+            if (chapters > 0) add("$chapters Ch")
+            m.optString("status").takeIf { it.isNotBlank() && it != "null" }?.let {
+                add(it.lowercase().replaceFirstChar { ch -> ch.uppercase() })
+            }
+        }.joinToString(" · ").ifBlank { "Light Novel" }
+        return com.nyyrox.aniverse.data.novel.NovelItem(
+            slug = "al_novel_$id",
+            title = title,
+            cover = cover,
+            stats = stats,
+            rating = rating,
+            source = "AniList"
+        )
+    }
+
+    suspend fun fetchNovelHome(): com.nyyrox.aniverse.data.novel.NovelHomeData = withContext(Dispatchers.IO) {
+        try {
+            val fields = """
+                id title { english romaji userPreferred native }
+                coverImage { extraLarge large medium }
+                bannerImage description format status averageScore genres chapters
+            """.trimIndent()
+            val query = """
+                query {
+                  trending: Page(page: 1, perPage: 15) {
+                    media(type: MANGA, format: NOVEL, sort: [TRENDING_DESC], isAdult: false) { $fields }
+                  }
+                  popular: Page(page: 1, perPage: 20) {
+                    media(type: MANGA, format: NOVEL, sort: [POPULARITY_DESC], isAdult: false) { $fields }
+                  }
+                  topRated: Page(page: 1, perPage: 20) {
+                    media(type: MANGA, format: NOVEL, sort: [SCORE_DESC], isAdult: false) { $fields }
+                  }
+                  latest: Page(page: 1, perPage: 20) {
+                    media(type: MANGA, format: NOVEL, sort: [UPDATED_AT_DESC], isAdult: false) { $fields }
+                  }
+                }
+            """.trimIndent()
+            val data = post(query).optJSONObject("data")
+            fun parseList(key: String): List<com.nyyrox.aniverse.data.novel.NovelItem> {
+                val arr = data?.optJSONObject(key)?.optJSONArray("media") ?: return emptyList()
+                return buildList {
+                    for (i in 0 until arr.length()) {
+                        arr.optJSONObject(i)?.let { add(parseNovelItem(it)) }
+                    }
+                }
+            }
+            com.nyyrox.aniverse.data.novel.NovelHomeData(
+                rankings = parseList("topRated"),
+                popular = parseList("popular"),
+                lightNovels = parseList("trending"),
+                latest = parseList("latest")
+            )
+        } catch (_: Exception) {
+            com.nyyrox.aniverse.data.novel.NovelHomeData()
+        }
+    }
+
+    suspend fun searchNovels(queryText: String, page: Int = 1, perPage: Int = 24): List<com.nyyrox.aniverse.data.novel.NovelItem> = withContext(Dispatchers.IO) {
+        if (queryText.isBlank()) return@withContext emptyList()
+        try {
+            val query = """
+                query(${'$'}search: String, ${'$'}page: Int, ${'$'}perPage: Int) {
+                  Page(page: ${'$'}page, perPage: ${'$'}perPage) {
+                    media(type: MANGA, format: NOVEL, search: ${'$'}search, sort: [SEARCH_MATCH, POPULARITY_DESC], isAdult: false) {
+                      id title { english romaji userPreferred native }
+                      coverImage { extraLarge large medium }
+                      bannerImage description format status averageScore genres chapters
+                    }
+                  }
+                }
+            """.trimIndent()
+            val vars = JSONObject().apply {
+                put("search", queryText.trim())
+                put("page", page)
+                put("perPage", perPage)
+            }
+            val arr = post(query, vars).optJSONObject("data")?.optJSONObject("Page")?.optJSONArray("media") ?: return@withContext emptyList()
+            buildList {
+                for (i in 0 until arr.length()) {
+                    arr.optJSONObject(i)?.let { add(parseNovelItem(it)) }
                 }
             }
         } catch (_: Exception) {

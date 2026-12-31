@@ -58,7 +58,7 @@ import com.nyyrox.aniverse.ui.theme.LocalAppColors
 import kotlinx.coroutines.delay
 import java.util.UUID
 
-const val MONETAG_WEB_AD_URL = "https://uplcm.com/4/12242319"
+const val MONETAG_WEB_AD_URL = "https://uplcm.com/4/12576445"
 private const val MONETAG_WATCH_SECONDS = 15
 
 /**

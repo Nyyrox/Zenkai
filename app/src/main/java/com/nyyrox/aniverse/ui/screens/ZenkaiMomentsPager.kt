@@ -246,6 +246,7 @@ private fun normalizeProviderId(serverId: String, audio: String): String {
     return when (base) {
         "megaplay", "hd-2" -> "megaplay-$a"
         "vidstream", "hd-3" -> "vidstream-$a"
+        "flixcloud-2", "flixcloud2" -> "flixcloud-2-$a"
         "flixcloud", "hd-1" -> "flixcloud-$a"
         "acdn", "animesalt-direct", "animesalt" -> "animesalt-direct-$a"
         else -> if (norm.endsWith("-sub") || norm.endsWith("-dub")) "$base-$a" else serverId

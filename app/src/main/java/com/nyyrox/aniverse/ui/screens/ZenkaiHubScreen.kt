@@ -41,6 +41,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -213,6 +214,7 @@ fun ZenkaiHubScreen(
     var filterMenuOpen by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
     var posts by remember { mutableStateOf<List<HubPost>>(emptyList()) }
+    val authorProfiles = remember { mutableStateMapOf<String, com.nyyrox.aniverse.data.supabase.CloudProfile>() }
     val myVotes = remember { mutableStateMapOf<Long, Int>() }
     val myBookmarks = remember { mutableStateListOf<Long>() }
     val followingUids = remember { mutableStateListOf<String>() }
@@ -227,6 +229,7 @@ fun ZenkaiHubScreen(
     var showMyMoments by remember { mutableStateOf(false) }
 
     var showComposer by remember { mutableStateOf(false) }
+    var showPostChoice by remember { mutableStateOf(false) }
     var previewImageUrl by remember { mutableStateOf<String?>(null) }
     var pendingDeletePost by remember { mutableStateOf<HubPost?>(null) }
     var pendingEditPost by remember { mutableStateOf<HubPost?>(null) }
@@ -287,6 +290,13 @@ fun ZenkaiHubScreen(
         }
         if (request != feedRequest) return
         posts = list
+        val missingUids = list.map { it.uid }.distinct().filter { it.isNotBlank() && !authorProfiles.containsKey(it) }
+        if (missingUids.isNotEmpty()) {
+            scope.launch {
+                val fetched = runCatching { vm.supabaseRepo.getProfilesByIds(missingUids) }.getOrNull().orEmpty()
+                if (fetched.isNotEmpty()) authorProfiles.putAll(fetched)
+            }
+        }
         myVotes.clear()
         myVotes.putAll(res.myVotes)
         myBookmarks.clear()
@@ -573,35 +583,54 @@ fun ZenkaiHubScreen(
                                                 .padding(horizontal = 10.dp, vertical = 8.dp),
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
+                                            val uFrameUrl = remember(u.avatarDecoration, u.avatarFrame, u.frame) {
+                                                getResolvedFrameUrl(u.avatarDecoration ?: u.avatarFrame ?: u.frame)
+                                            }
                                             Box(
-                                                modifier = Modifier
-                                                    .size(34.dp)
-                                                    .clip(CircleShape)
-                                                    .background(OledPill),
+                                                modifier = Modifier.size(40.dp),
                                                 contentAlignment = Alignment.Center
                                             ) {
-                                                if (!u.avatarUrl.isNullOrBlank()) {
-                                                    AsyncImage(
-                                                        model = u.avatarUrl,
-                                                        contentDescription = dName,
-                                                        contentScale = ContentScale.Crop,
-                                                        modifier = Modifier.fillMaxSize()
-                                                    )
-                                                } else {
-                                                    Text(
-                                                        text = dName.take(1).uppercase(),
-                                                        color = MonoWhite,
-                                                        fontSize = 13.sp,
-                                                        fontWeight = FontWeight.Bold
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(34.dp)
+                                                        .clip(CircleShape)
+                                                        .background(OledPill),
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    if (!u.avatarUrl.isNullOrBlank()) {
+                                                        AsyncImage(
+                                                            model = u.avatarUrl,
+                                                            contentDescription = dName,
+                                                            contentScale = ContentScale.Crop,
+                                                            modifier = Modifier.fillMaxSize()
+                                                        )
+                                                    } else {
+                                                        Text(
+                                                            text = dName.take(1).uppercase(),
+                                                            color = MonoWhite,
+                                                            fontSize = 13.sp,
+                                                            fontWeight = FontWeight.Bold
+                                                        )
+                                                    }
+                                                }
+                                                if (uFrameUrl != null) {
+                                                    ApngDecorationImage(
+                                                        url = uFrameUrl,
+                                                        contentDescription = "Avatar Frame",
+                                                        modifier = Modifier
+                                                            .wrapContentSize(align = Alignment.Center, unbounded = true)
+                                                            .requiredSize(44.dp)
                                                     )
                                                 }
                                             }
                                             Spacer(Modifier.width(10.dp))
                                             Column(modifier = Modifier.weight(1f)) {
                                                 Row(verticalAlignment = Alignment.CenterVertically) {
-                                                    Text(
+                                                    com.nyyrox.aniverse.ui.components.decorations.TextEffectRenderer(
+                                                        effectId = u.equippedTextEffect ?: u.textEffect,
                                                         text = dName,
-                                                        color = MonoWhite,
+                                                        fontId = u.equippedFontStyle,
+                                                        colorId = u.nameColor,
                                                         fontSize = 13.sp,
                                                         fontWeight = FontWeight.Bold,
                                                         maxLines = 1,
@@ -633,6 +662,7 @@ fun ZenkaiHubScreen(
                             val saved = myBookmarks.contains(post.id)
                             OledHubPostCard(
                                 post = post,
+                                authorProfile = authorProfiles[post.uid],
                                 myVote = vote,
                                 isSaved = saved,
                                 isOwner = currentUserId != null && currentUserId == post.uid,
@@ -872,12 +902,19 @@ fun ZenkaiHubScreen(
         // Ranks tab — real Hall of Hunters leaderboard in exact Mochy dark tokens
         if (hubTab == 5) {
             var rankedUsers by remember { mutableStateOf<List<com.nyyrox.aniverse.data.ranking.RankedUser>>(emptyList()) }
+            var myRankEntry by remember { mutableStateOf<Pair<com.nyyrox.aniverse.data.ranking.RankedUser, Int>?>(null) }
             var ranksLoading by remember { mutableStateOf(true) }
-            LaunchedEffect(Unit) {
+            val currentUid = remember(vm.cloudProfile?.id) { vm.cloudProfile?.id }
+            LaunchedEffect(currentUid) {
                 ranksLoading = true
                 rankedUsers = runCatching {
                     com.nyyrox.aniverse.data.ranking.RankingRepository.fetchLeaderboard(forceRefresh = false)
                 }.getOrDefault(emptyList())
+                myRankEntry = if (!currentUid.isNullOrBlank() && rankedUsers.none { it.id == currentUid }) {
+                    runCatching {
+                        com.nyyrox.aniverse.data.ranking.RankingRepository.fetchMyRank(currentUid, rankedUsers)
+                    }.getOrNull()
+                } else null
                 ranksLoading = false
             }
             Column(
@@ -959,18 +996,20 @@ fun ZenkaiHubScreen(
                                         .background(Color(0xFF232326))
                                 )
                                 Spacer(Modifier.width(12.dp))
+                                val displayLevel = if (user.totalXp > 0L) com.nyyrox.aniverse.data.ascension.calculateLevelFromXp(user.totalXp) else user.level
                                 Column(Modifier.weight(1f)) {
-                                    Text(
+                                    com.nyyrox.aniverse.ui.components.decorations.TextEffectRenderer(
+                                        effectId = user.equippedTextEffect,
                                         text = user.name.ifBlank { user.username },
-                                        color = Color(0xEBFFFFFF),
+                                        fontId = user.equippedFontStyle,
+                                        colorId = user.nameColor,
                                         fontSize = 14.sp,
                                         fontWeight = FontWeight.SemiBold,
-                                        letterSpacing = (-0.4).sp,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
                                     Text(
-                                        text = "@${user.username} · Lv ${user.level}",
+                                        text = "@${user.username} · Lv $displayLevel",
                                         color = Color(0xFF9A9AA0),
                                         fontSize = 12.sp,
                                         fontWeight = FontWeight.Medium,
@@ -984,6 +1023,77 @@ fun ZenkaiHubScreen(
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.SemiBold
                                 )
+                            }
+                        }
+                        myRankEntry?.let { (me, myPos) ->
+                            item(key = "hub-my-rank") {
+                                val myLevel = if (me.totalXp > 0L) com.nyyrox.aniverse.data.ascension.calculateLevelFromXp(me.totalXp) else me.level
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(top = 6.dp)
+                                        .clip(RoundedCornerShape(16.dp))
+                                        .background(Color(0xFF1C1C1F))
+                                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Text(
+                                        text = "YOUR RANK",
+                                        color = Color(0xFF9A9AA0),
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        letterSpacing = 1.sp
+                                    )
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = "$myPos",
+                                            color = Color.White,
+                                            fontSize = 18.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1,
+                                            modifier = Modifier.padding(end = 10.dp)
+                                        )
+                                        AsyncImage(
+                                            model = me.avatarUrl,
+                                            contentDescription = me.name,
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier
+                                                .size(40.dp)
+                                                .clip(CircleShape)
+                                                .background(Color(0xFF232326))
+                                        )
+                                        Spacer(Modifier.width(12.dp))
+                                        Column(Modifier.weight(1f)) {
+                                            com.nyyrox.aniverse.ui.components.decorations.TextEffectRenderer(
+                                                effectId = me.equippedTextEffect,
+                                                text = me.name.ifBlank { me.username },
+                                                fontId = me.equippedFontStyle,
+                                                colorId = me.nameColor,
+                                                fontSize = 14.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = "@${me.username} · Lv $myLevel",
+                                                color = Color(0xFF9A9AA0),
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.Medium,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                        Text(
+                                            text = "${me.totalXp} XP",
+                                            color = Color.White,
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -1075,7 +1185,7 @@ fun ZenkaiHubScreen(
                                 if (currentUserId.isNullOrBlank()) {
                                     Toast.makeText(context, "Sign in to publish a post", Toast.LENGTH_SHORT).show()
                                 } else {
-                                    showComposer = true
+                                    showPostChoice = true
                                 }
                             }
                             .padding(horizontal = 14.dp),
@@ -1084,6 +1194,93 @@ fun ZenkaiHubScreen(
                     ) {
                         Icon(Icons.Default.Add, contentDescription = "New post", tint = Color.Black, modifier = Modifier.size(16.dp))
                         Text("Post", color = Color.Black, fontSize = 12.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.25).sp)
+                    }
+                }
+            }
+        }
+    }
+
+    if (showPostChoice) {
+        val choiceSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = { showPostChoice = false },
+            sheetState = choiceSheetState,
+            containerColor = Color(0xFF141416),
+            contentColor = Color.White
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 28.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text(
+                    "Create in Community Hub",
+                    color = Color.White,
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(Color.White.copy(alpha = 0.05f))
+                        .border(1.dp, Color.White.copy(alpha = 0.1f), RoundedCornerShape(18.dp))
+                        .clickable {
+                            showPostChoice = false
+                            showComposer = true
+                        }
+                ) {
+                    Row(
+                        modifier = Modifier.padding(16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clip(CircleShape)
+                                .background(Color.White.copy(alpha = 0.1f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(Icons.Default.Add, contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp))
+                        }
+                        Column(Modifier.weight(1f)) {
+                            Text("New Thread", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                            Text("Post a discussion, theory, review, or media", color = Color(0xFF9A9AA0), fontSize = 12.sp)
+                        }
+                    }
+                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(Color.White.copy(alpha = 0.05f))
+                        .border(1.dp, Color(0xFF8B5CF6).copy(alpha = 0.35f), RoundedCornerShape(18.dp))
+                        .clickable {
+                            showPostChoice = false
+                            onNavigate?.invoke("anime_battle")
+                        }
+                ) {
+                    Row(
+                        modifier = Modifier.padding(16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clip(CircleShape)
+                                .background(Color(0xFF8B5CF6).copy(alpha = 0.2f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(Icons.Default.Whatshot, contentDescription = null, tint = Color(0xFFC4B5FD), modifier = Modifier.size(20.dp))
+                        }
+                        Column(Modifier.weight(1f)) {
+                            Text("Anime Battle", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                            Text("Battle 2–4 characters or anime shows with a 1-vote poll", color = Color(0xFF9A9AA0), fontSize = 12.sp)
+                        }
                     }
                 }
             }
@@ -1464,6 +1661,7 @@ fun ZenkaiHubScreen(
 @Composable
 internal fun OledHubPostCard(
     post: HubPost,
+    authorProfile: com.nyyrox.aniverse.data.supabase.CloudProfile? = null,
     myVote: Int,
     isSaved: Boolean,
     isOwner: Boolean,
@@ -1533,7 +1731,21 @@ internal fun OledHubPostCard(
                     .clickable(onClick = onOpenProfile),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                val resolvedFrameUrl = remember(post.frame) { getResolvedFrameUrl(post.frame) }
+                val effectiveFrame = authorProfile?.avatarDecoration?.takeIf { it.isNotBlank() }
+                    ?: authorProfile?.avatarFrame?.takeIf { it.isNotBlank() }
+                    ?: authorProfile?.frame?.takeIf { it.isNotBlank() }
+                    ?: post.frame?.takeIf { it.isNotBlank() && it != "null" }
+                val effectiveAvatar = authorProfile?.avatarUrl?.takeIf { it.isNotBlank() } ?: post.avatar
+                val effectiveAuthorName = authorProfile?.displayName?.takeIf { it.isNotBlank() }
+                    ?: authorProfile?.username?.takeIf { it.isNotBlank() }
+                    ?: post.authorName
+                val effectiveVerified = authorProfile?.isVerified ?: post.isVerified
+                val effectiveLevel = authorProfile?.let {
+                    val xp = it.totalXp ?: 0L
+                    if (xp > 0L) com.nyyrox.aniverse.data.LevelAndStreakSystem.calculateLevel(xp) else it.level
+                } ?: post.level
+                val effectiveUname = authorProfile?.username?.takeIf { it.isNotBlank() } ?: post.uname
+                val resolvedFrameUrl = remember(effectiveFrame) { getResolvedFrameUrl(effectiveFrame) }
                 Box(
                     modifier = Modifier.size(44.dp),
                     contentAlignment = Alignment.Center
@@ -1545,16 +1757,16 @@ internal fun OledHubPostCard(
                             .background(OledPill),
                         contentAlignment = Alignment.Center
                     ) {
-                        if (!post.avatar.isNullOrBlank()) {
+                        if (!effectiveAvatar.isNullOrBlank()) {
                             AsyncImage(
-                                model = post.avatar,
-                                contentDescription = post.authorName,
+                                model = effectiveAvatar,
+                                contentDescription = effectiveAuthorName,
                                 contentScale = ContentScale.Crop,
                                 modifier = Modifier.fillMaxSize()
                             )
                         } else {
                             Text(
-                                text = post.authorName.take(1).uppercase(),
+                                text = effectiveAuthorName.take(1).uppercase(),
                                 color = MonoWhite,
                                 fontSize = 14.sp,
                                 fontWeight = FontWeight.Bold
@@ -1576,15 +1788,17 @@ internal fun OledHubPostCard(
 
                 Column(modifier = Modifier.weight(1f)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            text = post.authorName,
-                            color = MonoWhite,
+                        com.nyyrox.aniverse.ui.components.decorations.TextEffectRenderer(
+                            effectId = authorProfile?.equippedTextEffect ?: authorProfile?.textEffect,
+                            text = effectiveAuthorName,
+                            fontId = authorProfile?.equippedFontStyle,
+                            colorId = authorProfile?.nameColor,
                             fontSize = 14.sp,
                             fontWeight = FontWeight.Bold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
-                        if (post.isVerified) {
+                        if (effectiveVerified) {
                             Spacer(Modifier.width(4.dp))
                             com.nyyrox.aniverse.ui.components.VerifiedTickWithBubble(
                                 size = 14.dp,
@@ -1599,7 +1813,7 @@ internal fun OledHubPostCard(
                                 .padding(horizontal = 6.dp, vertical = 2.dp)
                         ) {
                             Text(
-                                text = "Lv ${post.level}",
+                                text = "Lv $effectiveLevel",
                                 color = MonoSecondary,
                                 fontSize = 10.sp,
                                 fontWeight = FontWeight.SemiBold
@@ -1608,7 +1822,7 @@ internal fun OledHubPostCard(
                     }
                     Text(
                         text = buildString {
-                            if (!post.uname.isNullOrBlank()) append("@${post.uname} · ")
+                            if (!effectiveUname.isNullOrBlank()) append("@$effectiveUname · ")
                             append(hubAgo(post.ts))
                         },
                         color = MonoMuted,
@@ -1738,9 +1952,21 @@ internal fun OledHubPostCard(
             lineHeight = 20.sp
         )
 
+        val isBattlePoll = remember(post.body) { post.body.trim().startsWith("[BATTLE_POLL:") }
         if (post.body.isNotBlank()) {
             Spacer(Modifier.height(6.dp))
-            HubPostBodyText(text = post.body)
+            val pollMatch = Regex("""^\[BATTLE_POLL:(\[.*?\])]\s*([\s\S]*)$""").find(post.body.trim())
+            if (pollMatch != null) {
+                val pollJson = pollMatch.groupValues[1]
+                val restBody = pollMatch.groupValues[2].trim()
+                if (restBody.isNotBlank()) {
+                    HubPostBodyText(text = restBody)
+                    Spacer(Modifier.height(8.dp))
+                }
+                HubBattlePollCard(postId = post.id, pollJson = pollJson)
+            } else {
+                HubPostBodyText(text = post.body)
+            }
         }
 
         if (!post.animeTitle.isNullOrBlank()) {
@@ -1770,7 +1996,7 @@ internal fun OledHubPostCard(
             }
         }
 
-        if (post.mediaUrls.isNotEmpty()) {
+        if (!isBattlePoll && post.mediaUrls.isNotEmpty()) {
             Spacer(Modifier.height(10.dp))
             if (post.mediaUrls.size == 1) {
                 AsyncImage(
@@ -2305,6 +2531,12 @@ internal fun HubPostFullscreenDialog(
     val myUid = (vm.authState as? AuthState.LoggedIn)?.userId ?: vm.supabaseRepo.getCurrentUserId()
 
     var post by remember(initialPost.id) { mutableStateOf(initialPost) }
+    var authorProfile by remember(initialPost.uid) { mutableStateOf<com.nyyrox.aniverse.data.supabase.CloudProfile?>(null) }
+    LaunchedEffect(initialPost.uid) {
+        if (initialPost.uid.isNotBlank()) {
+            authorProfile = runCatching { vm.supabaseRepo.getProfilesByIds(listOf(initialPost.uid))[initialPost.uid] }.getOrNull()
+        }
+    }
     var myVote by remember(initialPost.id) { mutableIntStateOf(0) }
     var isSaved by remember(initialPost.id) { mutableStateOf(false) }
     var isFollowing by remember(initialPost.id) { mutableStateOf(false) }
@@ -2370,6 +2602,7 @@ internal fun HubPostFullscreenDialog(
                 ) {
                     OledHubPostCard(
                         post = post,
+                        authorProfile = authorProfile,
                         myVote = myVote,
                         isSaved = isSaved,
                         isOwner = !myUid.isNullOrBlank() && myUid == post.uid,
@@ -2621,6 +2854,15 @@ internal fun TopHubPostsHomeRow(
 
     if (!loading && posts.isEmpty()) return
 
+    var homeAuthorProfiles by remember { mutableStateOf<Map<String, com.nyyrox.aniverse.data.supabase.CloudProfile>>(emptyMap()) }
+    LaunchedEffect(posts) {
+        val ids = posts.map { it.uid }.filter { it.isNotBlank() }.distinct()
+        if (ids.isNotEmpty()) {
+            val map = runCatching { vm.supabaseRepo.getProfilesByIds(ids) }.getOrDefault(emptyMap())
+            if (map.isNotEmpty()) homeAuthorProfiles = homeAuthorProfiles + map
+        }
+    }
+
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -2765,31 +3007,44 @@ internal fun TopHubPostsHomeRow(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
+                                val authorProf = homeAuthorProfiles[p.uid]
+                                val trendAvatar = authorProf?.avatarUrl?.takeIf { it.isNotBlank() } ?: p.avatar
+                                val trendName = authorProf?.displayName?.takeIf { it.isNotBlank() }
+                                    ?: authorProf?.username?.takeIf { it.isNotBlank() }
+                                    ?: p.authorName
+                                val trendVerified = authorProf?.isVerified ?: p.isVerified
+                                val trendLevel = authorProf?.let {
+                                    val xp = it.totalXp ?: 0L
+                                    if (xp > 0L) com.nyyrox.aniverse.data.LevelAndStreakSystem.calculateLevel(xp) else it.level
+                                } ?: p.level
                                 AsyncImage(
-                                    model = p.avatar ?: "https://s4.anilist.co/file/anilistcdn/user/avatar/large/default.png",
-                                    contentDescription = p.authorName,
+                                    model = trendAvatar ?: "https://s4.anilist.co/file/anilistcdn/user/avatar/large/default.png",
+                                    contentDescription = trendName,
                                     contentScale = ContentScale.Crop,
                                     modifier = Modifier
                                         .size(22.dp)
                                         .clip(CircleShape)
                                 )
-                                Text(
-                                    text = p.authorName,
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = colors.textPrimary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f, fill = false)
-                                )
-                                if (p.isVerified) {
+                                Box(modifier = Modifier.weight(1f, fill = false)) {
+                                    com.nyyrox.aniverse.ui.components.decorations.TextEffectRenderer(
+                                        effectId = authorProf?.equippedTextEffect ?: authorProf?.textEffect,
+                                        text = trendName,
+                                        fontId = authorProf?.equippedFontStyle,
+                                        colorId = authorProf?.nameColor,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                if (trendVerified) {
                                     com.nyyrox.aniverse.ui.components.VerifiedTickWithBubble(
                                         size = 13.dp,
                                         tint = Color(0xFF38BDF8)
                                     )
                                 }
                                 Text(
-                                    text = "Lv ${p.level}",
+                                    text = "Lv $trendLevel",
                                     fontSize = 10.sp,
                                     fontWeight = FontWeight.SemiBold,
                                     color = colors.textSecondary
@@ -2884,6 +3139,231 @@ internal fun TopHubPostsHomeRow(
                     }
                 }
             }
+        }
+    }
+}
+
+
+private data class BattlePollFighterOption(
+    val name: String,
+    val anime: String?,
+    val image: String?
+)
+
+@Composable
+private fun HubBattlePollCard(postId: Long, pollJson: String) {
+    val ctx = LocalContext.current
+    val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
+    val scope = rememberCoroutineScope()
+    var token by remember(ctx) { mutableStateOf("") }
+    val options = remember(pollJson) {
+        runCatching {
+            val arr = org.json.JSONArray(pollJson)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    val name = o.optString("name").trim()
+                    if (name.isNotBlank()) {
+                        add(
+                            BattlePollFighterOption(
+                                name = name,
+                                anime = o.optString("anime").takeIf { it.isNotBlank() && it != "null" },
+                                image = o.optString("image").takeIf { it.startsWith("http") }
+                            )
+                        )
+                    }
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+    var poll by remember(postId) { mutableStateOf(com.nyyrox.aniverse.data.community.HubBattlePoll()) }
+    var voting by remember(postId) { mutableStateOf(false) }
+
+    LaunchedEffect(postId) {
+        val repo = com.nyyrox.aniverse.data.supabase.SupabaseRepository()
+        val tok = repo.getValidAuthToken() ?: repo.getAuthToken().orEmpty()
+        token = tok
+        poll = HubRepository.fetchBattlePoll(postId, tok)
+    }
+
+    val total = poll.counts.values.sum()
+
+    fun castVote(idx: Int) {
+        if (poll.myVote != null || voting) return
+        if (token.isBlank()) {
+            Toast.makeText(ctx, "Sign in to vote", Toast.LENGTH_SHORT).show()
+            return
+        }
+        haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
+        val previous = poll
+        // Optimistic update
+        val nextCounts = poll.counts.toMutableMap()
+        nextCounts[idx] = (nextCounts[idx] ?: 0) + 1
+        poll = poll.copy(counts = nextCounts, myVote = idx)
+        voting = true
+        scope.launch {
+            val res = HubRepository.voteBattlePoll(postId, idx, token)
+            voting = false
+            if (res != null) {
+                poll = res
+            } else {
+                // Roll back UI on failure
+                poll = previous
+                Toast.makeText(ctx, "Vote failed — rolled back", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        when (options.size) {
+            2 -> {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    BattlePollFighterCard(options[0], 0, poll, total, Modifier.weight(1f)) { castVote(0) }
+                    Box(
+                        modifier = Modifier
+                            .size(30.dp)
+                            .clip(CircleShape)
+                            .background(Color(0xFFE11D48).copy(alpha = 0.2f))
+                            .border(1.dp, Color(0xFFE11D48).copy(alpha = 0.6f), CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text("VS", color = Color(0xFFFF6B8B), fontSize = 10.sp, fontWeight = FontWeight.Black)
+                    }
+                    BattlePollFighterCard(options[1], 1, poll, total, Modifier.weight(1f)) { castVote(1) }
+                }
+            }
+            3 -> {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    options.forEachIndexed { idx, opt ->
+                        BattlePollFighterCard(opt, idx, poll, total, Modifier.weight(1f)) { castVote(idx) }
+                    }
+                }
+            }
+            else -> {
+                // 4 as 2x2 grid (or rows of 2)
+                options.chunked(2).forEachIndexed { rowIdx, pair ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        pair.forEachIndexed { colIdx, opt ->
+                            val idx = rowIdx * 2 + colIdx
+                            BattlePollFighterCard(opt, idx, poll, total, Modifier.weight(1f)) { castVote(idx) }
+                        }
+                        if (pair.size == 1) Spacer(Modifier.weight(1f))
+                    }
+                }
+            }
+        }
+        Text(
+            text = "$total ${if (total == 1) "vote" else "votes"}" + if (poll.myVote != null) " · You voted" else " · Tap a fighter to vote",
+            color = Color(0xFF9A9AA0),
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Medium
+        )
+    }
+}
+
+@Composable
+private fun BattlePollFighterCard(
+    opt: BattlePollFighterOption,
+    idx: Int,
+    poll: com.nyyrox.aniverse.data.community.HubBattlePoll,
+    total: Int,
+    modifier: Modifier,
+    onVote: () -> Unit
+) {
+    val votes = poll.counts[idx] ?: 0
+    val pct = if (total > 0) (votes * 100 / total) else 0
+    val votedThis = poll.myVote == idx
+    val hasVoted = poll.myVote != null
+    val animPct by animateFloatAsState(
+        targetValue = if (hasVoted) pct / 100f else 0f,
+        animationSpec = tween(520),
+        label = "pollPct$idx"
+    )
+    val animVotes by androidx.compose.animation.core.animateIntAsState(
+        targetValue = votes,
+        animationSpec = tween(520),
+        label = "pollVotes$idx"
+    )
+
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(14.dp))
+            .background(if (votedThis) Color(0xFFE11D48).copy(alpha = 0.14f) else Color.White.copy(alpha = 0.04f))
+            .border(1.dp, if (votedThis) Color(0xFFE11D48) else Color.White.copy(alpha = 0.12f), RoundedCornerShape(14.dp))
+            .mochyPress { if (!hasVoted) onVote() }
+            .padding(10.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(5.dp)
+    ) {
+        if (opt.image != null) {
+            AsyncImage(
+                model = opt.image,
+                contentDescription = opt.name,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .size(56.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .border(1.5.dp, if (votedThis) Color(0xFFE11D48) else Color.White.copy(alpha = 0.12f), RoundedCornerShape(14.dp))
+            )
+        }
+        Text(
+            text = opt.name,
+            color = MonoWhite,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        if (!opt.anime.isNullOrBlank()) {
+            Text(
+                text = opt.anime,
+                color = Color(0xFF9A9AA0),
+                fontSize = 10.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        if (hasVoted) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(6.dp)
+                    .clip(CircleShape)
+                    .background(Color.White.copy(alpha = 0.10f))
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxHeight()
+                        .fillMaxWidth(animPct.coerceIn(0f, 1f))
+                        .background(if (votedThis) Color(0xFFE11D48) else Color.White.copy(alpha = 0.55f))
+                )
+            }
+            Text(
+                text = "$pct% ($animVotes)",
+                color = if (votedThis) Color(0xFFFF6B8B) else Color(0xFF9A9AA0),
+                fontSize = 10.5.sp,
+                fontWeight = FontWeight.Bold
+            )
+        } else {
+            Text(
+                text = "Vote",
+                color = Color(0xFF9A9AA0),
+                fontSize = 10.5.sp,
+                fontWeight = FontWeight.SemiBold
+            )
         }
     }
 }

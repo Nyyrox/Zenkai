@@ -313,9 +313,24 @@ object SupabaseLocalCache {
     fun putRawJson(key: String, json: String) = writeDiskString("raw_${safeKey(key)}", json)
 
     fun clearAllUserCaches() {
+        profilesMem.clear()
         userSyncMem.clear()
         notifsMem.clear()
+        leaderboardMem.clear()
         dmPartnersMem.clear()
         dmMessagesMem.clear()
+        val userPrefixes = listOf("profile_", "usersync_", "notifs_", "dmpartners_", "dm_")
+        cacheDir?.listFiles()?.forEach { f ->
+            if (userPrefixes.any { f.name.startsWith(it) }) {
+                runCatching { f.delete() }
+            }
+        }
+        metaPrefs?.let { prefs ->
+            val ed = prefs.edit()
+            prefs.all.keys.filter { k ->
+                k.startsWith("ts_") && userPrefixes.any { k.removePrefix("ts_").startsWith(it) }
+            }.forEach { ed.remove(it) }
+            ed.apply()
+        }
     }
 }

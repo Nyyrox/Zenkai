@@ -365,17 +365,32 @@ fun PluginsSheet(
                         }
                     }
 
+                    val mangaInstalled = remember(installedExtensions) {
+                        installedExtensions.filter { it.kind == ExtensionKind.JS_MANGA_PLUGIN }
+                    }
+                    val novelInstalled = remember(installedExtensions) {
+                        installedExtensions.filter { it.kind == ExtensionKind.JS_NOVEL_PLUGIN }
+                    }
+                    val videoInstalled = remember(installedExtensions) {
+                        installedExtensions.filter {
+                            it.kind != ExtensionKind.JS_MANGA_PLUGIN && it.kind != ExtensionKind.JS_NOVEL_PLUGIN
+                        }
+                    }
+
                     // Minimalist underlined monochrome + crimson tabs
                     val tabs = listOf(
-                        "Repositories",
-                        "Installed (${installedExtensions.size})",
+                        "Repos",
+                        "Video (${videoInstalled.size})",
+                        "Manga (${mangaInstalled.size})",
+                        "Novel (${novelInstalled.size})",
                         "Engine"
                     )
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
                             .padding(horizontal = 20.dp),
-                        horizontalArrangement = Arrangement.spacedBy(24.dp)
+                        horizontalArrangement = Arrangement.spacedBy(20.dp)
                     ) {
                         tabs.forEachIndexed { idx, label ->
                             val active = selectedTab == idx
@@ -451,13 +466,34 @@ fun PluginsSheet(
 
                     when (selectedTab) {
                         0 -> {
+                            val mangaNovelCuratedUrls = remember {
+                                ZenkaiPluginManager.curatedReposCatalog
+                                    .filter { "Manga" in it.categories || "Novel" in it.categories }
+                                    .map { it.url.trim().lowercase() }
+                                    .toSet()
+                            }
+                            val videoRepos = remember(pluginRepos, externalEntries) {
+                                pluginRepos.filter { repo ->
+                                    val urlNorm = repo.url.trim().lowercase()
+                                    if (urlNorm in mangaNovelCuratedUrls) return@filter false
+                                    val entries = externalEntries.filter { repoOwnsEntry(repo, it) }
+                                    if (entries.isNotEmpty() && entries.all {
+                                            it.pluginKind == ExtensionKind.JS_MANGA_PLUGIN ||
+                                                it.pluginKind == ExtensionKind.JS_NOVEL_PLUGIN
+                                        }
+                                    ) {
+                                        return@filter false
+                                    }
+                                    true
+                                }
+                            }
                             RepositoriesOverviewTab(
                                 modifier = Modifier.weight(1f),
-                                pluginRepos = pluginRepos,
+                                pluginRepos = videoRepos,
                                 urlMirrorRepos = urlMirrorRepos,
                                 showMirrorsExpanded = showMirrorsExpanded,
                                 externalEntries = externalEntries,
-                                installedExtensions = installedExtensions,
+                                installedExtensions = videoInstalled,
                                 onToggleMirrors = { showMirrorsExpanded = !showMirrorsExpanded },
                                 onOpenRepo = { repo ->
                                     if (repo.isBuiltin) {
@@ -480,7 +516,7 @@ fun PluginsSheet(
                         1 -> {
                             InstalledAndBuiltinTab(
                                 modifier = Modifier.weight(1f),
-                                installedExtensions = installedExtensions,
+                                installedExtensions = videoInstalled,
                                 builtinPlugins = plugins,
                                 switchColors = crimsonSwitchColors,
                                 onToggleInstalled = { serverId, checked ->
@@ -499,6 +535,74 @@ fun PluginsSheet(
                                     ZenkaiPluginManager.setPluginEnabled(context, id, checked)
                                 },
                                 onEditBuiltin = { editingPlugin = it }
+                            )
+                        }
+
+                        2 -> {
+                            KindExtensionsTab(
+                                modifier = Modifier.weight(1f),
+                                kindLabel = "Manga",
+                                targetKind = ExtensionKind.JS_MANGA_PLUGIN,
+                                installedExtensions = mangaInstalled,
+                                allRepos = pluginRepos,
+                                externalEntries = externalEntries,
+                                installingUrls = installingUrls,
+                                switchColors = crimsonSwitchColors,
+                                onToggleInstalled = { serverId, checked ->
+                                    ZenkaiPluginManager.setInstalledExtensionEnabled(context, serverId, checked)
+                                },
+                                onInspectInstalled = { ext ->
+                                    inspectedDetail = PluginDetailTarget.Installed(ext)
+                                },
+                                onBrowseInstalled = onBrowseExtension?.let { cb ->
+                                    { ext ->
+                                        onDismiss()
+                                        cb(ext)
+                                    }
+                                },
+                                onInstallEntry = { installEntry(it) },
+                                onOpenRepo = { repo ->
+                                    if (repo.isBuiltin) openedRepo = repo else showRepoWarning = repo
+                                },
+                                onDeleteRepo = { repo ->
+                                    ZenkaiPluginManager.removeCustomRepo(context, repo.id)
+                                    Toast.makeText(context, "Removed ${repo.name}", Toast.LENGTH_SHORT).show()
+                                },
+                                onAddRepoClick = { showAddRepoSheet = true }
+                            )
+                        }
+
+                        3 -> {
+                            KindExtensionsTab(
+                                modifier = Modifier.weight(1f),
+                                kindLabel = "Novel",
+                                targetKind = ExtensionKind.JS_NOVEL_PLUGIN,
+                                installedExtensions = novelInstalled,
+                                allRepos = pluginRepos,
+                                externalEntries = externalEntries,
+                                installingUrls = installingUrls,
+                                switchColors = crimsonSwitchColors,
+                                onToggleInstalled = { serverId, checked ->
+                                    ZenkaiPluginManager.setInstalledExtensionEnabled(context, serverId, checked)
+                                },
+                                onInspectInstalled = { ext ->
+                                    inspectedDetail = PluginDetailTarget.Installed(ext)
+                                },
+                                onBrowseInstalled = onBrowseExtension?.let { cb ->
+                                    { ext ->
+                                        onDismiss()
+                                        cb(ext)
+                                    }
+                                },
+                                onInstallEntry = { installEntry(it) },
+                                onOpenRepo = { repo ->
+                                    if (repo.isBuiltin) openedRepo = repo else showRepoWarning = repo
+                                },
+                                onDeleteRepo = { repo ->
+                                    ZenkaiPluginManager.removeCustomRepo(context, repo.id)
+                                    Toast.makeText(context, "Removed ${repo.name}", Toast.LENGTH_SHORT).show()
+                                },
+                                onAddRepoClick = { showAddRepoSheet = true }
                             )
                         }
 
@@ -690,10 +794,12 @@ private fun RepositoriesOverviewTab(
 
     val runnableEntries = remember(externalEntries) {
         externalEntries.filter {
-            it.pluginKind != null ||
-                it.downloadUrl.endsWith(".cs3", true) ||
-                it.downloadUrl.endsWith(".js", true) ||
-                it.downloadUrl.endsWith("/manifest.json", true)
+            it.pluginKind != ExtensionKind.JS_MANGA_PLUGIN &&
+                it.pluginKind != ExtensionKind.JS_NOVEL_PLUGIN &&
+                (it.pluginKind != null ||
+                    it.downloadUrl.endsWith(".cs3", true) ||
+                    it.downloadUrl.endsWith(".js", true) ||
+                    it.downloadUrl.endsWith("/manifest.json", true))
         }
     }
     val downloadedCount = installedExtensions.size
@@ -1382,8 +1488,6 @@ private fun RepositoryPluginsBrowser(
                                 )
                                 if (ext.status != 1) {
                                     Text("Down", fontSize = 10.sp, color = SheetBrand, fontWeight = FontWeight.SemiBold)
-                                } else if (installedMatch?.hasUpdate == true) {
-                                    Text("Update", fontSize = 10.sp, color = SheetBrand, fontWeight = FontWeight.SemiBold)
                                 }
                             }
                             val metaLine = buildList {
@@ -1502,6 +1606,364 @@ private fun RepositoryPluginsBrowser(
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun KindExtensionsTab(
+    modifier: Modifier = Modifier,
+    kindLabel: String,
+    targetKind: ExtensionKind,
+    installedExtensions: List<InstalledExtensionPlugin>,
+    allRepos: List<PluginRepoSource>,
+    externalEntries: List<ExternalRepoPluginEntry>,
+    installingUrls: Set<String>,
+    switchColors: androidx.compose.material3.SwitchColors,
+    onToggleInstalled: (String, Boolean) -> Unit,
+    onInspectInstalled: (InstalledExtensionPlugin) -> Unit,
+    onBrowseInstalled: ((InstalledExtensionPlugin) -> Unit)?,
+    onInstallEntry: (ExternalRepoPluginEntry) -> Unit,
+    onOpenRepo: (PluginRepoSource) -> Unit,
+    onDeleteRepo: (PluginRepoSource) -> Unit,
+    onAddRepoClick: () -> Unit
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var filterQuery by remember { mutableStateOf("") }
+    var syncingUrl by remember { mutableStateOf<String?>(null) }
+
+    val curatedRepos = remember(kindLabel) {
+        ZenkaiPluginManager.curatedReposCatalog.filter { kindLabel in it.categories }
+    }
+    val curatedUrls = remember(curatedRepos) {
+        curatedRepos.map { it.url.trim().lowercase() }.toSet()
+    }
+    val customKindRepos = remember(allRepos, externalEntries, targetKind, curatedUrls) {
+        allRepos.filter { repo ->
+            val norm = repo.url.trim().lowercase()
+            if (norm in curatedUrls) return@filter false
+            val entries = externalEntries.filter { repoOwnsEntry(repo, it) }
+            entries.any { it.pluginKind == targetKind }
+        }
+    }
+
+    val q = filterQuery.trim().lowercase()
+    val filteredInstalled = remember(installedExtensions, q) {
+        installedExtensions.filter {
+            q.isBlank() || it.name.lowercase().contains(q) || it.description.lowercase().contains(q)
+        }
+    }
+    val availableEntries = remember(externalEntries, installedExtensions, targetKind, q) {
+        externalEntries.filter { entry ->
+            entry.pluginKind == targetKind &&
+                !isCatalogEntryInstalled(entry, installedExtensions) &&
+                (q.isBlank() || entry.name.lowercase().contains(q) || entry.description.lowercase().contains(q))
+        }
+    }
+
+    LazyColumn(
+        modifier = modifier.fillMaxSize(),
+        contentPadding = PaddingValues(vertical = 10.dp)
+    ) {
+        item {
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(MonoRecessed)
+                        .padding(horizontal = 12.dp, vertical = 9.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(Icons.Default.Search, null, tint = MonoTextMuted, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(8.dp))
+                    BasicTextField(
+                        value = filterQuery,
+                        onValueChange = { filterQuery = it },
+                        singleLine = true,
+                        textStyle = TextStyle(color = MonoTextPrimary, fontSize = 13.5.sp),
+                        cursorBrush = SolidColor(SheetBrand),
+                        modifier = Modifier.weight(1f),
+                        decorationBox = { inner ->
+                            if (filterQuery.isEmpty()) {
+                                Text("Filter $kindLabel extensions & repos...", color = MonoTextMuted, fontSize = 13.5.sp)
+                            }
+                            inner()
+                        }
+                    )
+                    if (filterQuery.isNotEmpty()) {
+                        Icon(
+                            Icons.Default.Close,
+                            "Clear",
+                            tint = MonoTextMuted,
+                            modifier = Modifier.size(16.dp).clickable { filterQuery = "" }
+                        )
+                    }
+                }
+            }
+        }
+
+        item {
+            Text(
+                text = "INSTALLED ${kindLabel.uppercase()} (${filteredInstalled.size})",
+                fontSize = 10.5.sp,
+                fontWeight = FontWeight.Bold,
+                color = MonoTextMuted,
+                letterSpacing = 0.9.sp,
+                modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp)
+            )
+        }
+
+        if (filteredInstalled.isEmpty()) {
+            item {
+                Text(
+                    text = "No $kindLabel extensions installed yet. Add a trending $kindLabel repository below and tap Install.",
+                    fontSize = 12.5.sp,
+                    color = MonoTextMuted,
+                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 6.dp)
+                )
+            }
+        } else {
+            items(filteredInstalled, key = { "inst_${it.serverId}" }) { ext ->
+                val (flag, langName) = ZenkaiPluginManager.languageDisplay(ext.lang)
+                val sizeStr = ZenkaiPluginManager.formatFileSizeCompact(ext.fileSizeBytes)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onInspectInstalled(ext) }
+                        .padding(horizontal = 18.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    PluginArtworkIcon(iconUrl = ext.iconUrl, name = ext.name, size = 42.dp, accentTinted = ext.enabled)
+                    Spacer(Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = ext.name,
+                            fontSize = 14.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (ext.enabled) MonoTextPrimary else MonoTextMuted,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        val meta = buildList {
+                            add(ext.kind.badge)
+                            add("$flag $langName")
+                            add("v${ext.version}")
+                            if (sizeStr.isNotBlank()) add(sizeStr)
+                        }.joinToString(" · ")
+                        Text(meta, fontSize = 11.5.sp, color = MonoTextSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    if (onBrowseInstalled != null) {
+                        IconButton(onClick = { onBrowseInstalled(ext) }) {
+                            Icon(Icons.Default.Explore, "Browse $kindLabel", tint = MonoTextSecondary)
+                        }
+                    }
+                    Switch(
+                        checked = ext.enabled,
+                        onCheckedChange = { onToggleInstalled(ext.serverId, it) },
+                        colors = switchColors
+                    )
+                }
+                HorizontalDivider(color = MonoHairline, thickness = 0.5.dp, modifier = Modifier.padding(horizontal = 18.dp))
+            }
+        }
+
+        item {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 18.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "TRENDING ${kindLabel.uppercase()} REPOSITORIES",
+                    fontSize = 10.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = MonoTextMuted,
+                    letterSpacing = 0.9.sp,
+                    modifier = Modifier.weight(1f)
+                )
+                Text(
+                    text = "+ Custom Repo",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = SheetBrand,
+                    modifier = Modifier.clickable { onAddRepoClick() }
+                )
+            }
+        }
+
+        items(curatedRepos, key = { "cur_${it.id}" }) { rec ->
+            val addedRepo = allRepos.firstOrNull { it.url.equals(rec.url, ignoreCase = true) }
+            val repoCount = if (addedRepo != null) {
+                externalEntries.count { repoOwnsEntry(addedRepo, it) && it.pluginKind == targetKind }
+            } else 0
+            val isAdding = syncingUrl == rec.url
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable {
+                        if (addedRepo != null) onOpenRepo(addedRepo)
+                    }
+                    .padding(horizontal = 18.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                PluginArtworkIcon(iconUrl = "", name = rec.name, size = 40.dp, accentTinted = true)
+                Spacer(Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = rec.name,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MonoTextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                        rec.badge?.let { badge ->
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(SheetBrand.copy(alpha = 0.16f))
+                                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                            ) {
+                                Text(badge, fontSize = 9.5.sp, fontWeight = FontWeight.Bold, color = SheetBrand)
+                            }
+                        }
+                    }
+                    Text(
+                        text = rec.description,
+                        fontSize = 11.5.sp,
+                        color = MonoTextSecondary,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (addedRepo != null) {
+                        Text(
+                            text = if (repoCount > 0) "$repoCount $kindLabel sources synced · Tap to open" else "Added · Tap to sync",
+                            fontSize = 11.sp,
+                            color = SheetBrand
+                        )
+                    }
+                }
+                Spacer(Modifier.width(8.dp))
+                if (addedRepo != null) {
+                    Text(
+                        text = "Open",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MonoTextPrimary,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(MonoRecessed)
+                            .clickable { onOpenRepo(addedRepo) }
+                            .padding(horizontal = 12.dp, vertical = 7.dp)
+                    )
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(SheetBrand)
+                            .clickable(enabled = !isAdding) {
+                                syncingUrl = rec.url
+                                scope.launch {
+                                    ZenkaiPluginManager.addCustomRepo(context, rec.url, rec.name)
+                                    ZenkaiPluginManager.syncAllRepos(context)
+                                    syncingUrl = null
+                                    Toast.makeText(context, "Added & synced ${rec.name}", Toast.LENGTH_SHORT).show()
+                                }
+                            }
+                            .padding(horizontal = 12.dp, vertical = 7.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (isAdding) {
+                            CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp, color = SheetOnBrand)
+                        } else {
+                            Text("Add", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = SheetOnBrand)
+                        }
+                    }
+                }
+            }
+            HorizontalDivider(color = MonoHairline, thickness = 0.5.dp, modifier = Modifier.padding(horizontal = 18.dp))
+        }
+
+        items(customKindRepos, key = { "cust_${it.id}" }) { repo ->
+            val repoCount = externalEntries.count { repoOwnsEntry(repo, it) && it.pluginKind == targetKind }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { onOpenRepo(repo) }
+                    .padding(horizontal = 18.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                PluginArtworkIcon(iconUrl = "", name = repo.name, size = 40.dp, accentTinted = true)
+                Spacer(Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(repo.name, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = MonoTextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text("$repoCount $kindLabel sources · ${repo.url.removePrefix("https://")}", fontSize = 11.sp, color = MonoTextMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                IconButton(onClick = { onDeleteRepo(repo) }) {
+                    Icon(Icons.Default.Close, "Remove repo", tint = MonoTextMuted, modifier = Modifier.size(18.dp))
+                }
+            }
+            HorizontalDivider(color = MonoHairline, thickness = 0.5.dp, modifier = Modifier.padding(horizontal = 18.dp))
+        }
+
+        if (availableEntries.isNotEmpty()) {
+            item {
+                Text(
+                    text = "AVAILABLE ${kindLabel.uppercase()} EXTENSIONS (${availableEntries.size})",
+                    fontSize = 10.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = MonoTextMuted,
+                    letterSpacing = 0.9.sp,
+                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 12.dp)
+                )
+            }
+            items(availableEntries.take(80), key = { "avail_${it.downloadUrl}_${it.internalName}" }) { entry ->
+                val key = entry.downloadUrl.ifBlank { entry.internalName }
+                val isInstalling = key in installingUrls
+                val (flag, langName) = ZenkaiPluginManager.languageDisplay(entry.lang)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 18.dp, vertical = 9.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    PluginArtworkIcon(iconUrl = entry.iconUrl, name = entry.name, size = 38.dp, accentTinted = false)
+                    Spacer(Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(entry.name, fontSize = 14.sp, fontWeight = FontWeight.Medium, color = MonoTextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(
+                            text = "$flag $langName · v${entry.version}",
+                            fontSize = 11.5.sp,
+                            color = MonoTextMuted,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(MonoRecessed)
+                            .clickable(enabled = !isInstalling) { onInstallEntry(entry) }
+                            .padding(horizontal = 12.dp, vertical = 7.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (isInstalling) {
+                            CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp, color = SheetBrand)
+                        } else {
+                            Text("Install", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = MonoTextPrimary)
+                        }
+                    }
+                }
+                HorizontalDivider(color = MonoHairline, thickness = 0.5.dp, modifier = Modifier.padding(horizontal = 18.dp))
             }
         }
     }
@@ -2123,16 +2585,7 @@ private fun PluginDetailsBottomSheet(
                             onCheckedChange = { onToggleInstalled(liveInstalled.serverId, it) },
                             colors = switchColors
                         )
-                        if (liveInstalled.hasUpdate) {
-                            Button(
-                                onClick = { onUpdateExtension(liveInstalled.serverId) },
-                                colors = ButtonDefaults.buttonColors(containerColor = SheetBrand, contentColor = SheetOnBrand),
-                                shape = RoundedCornerShape(14.dp),
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                Text("Update", fontWeight = FontWeight.SemiBold)
-                            }
-                        } else if (onBrowseExtension != null) {
+                        if (onBrowseExtension != null) {
                             Button(
                                 onClick = { onBrowseExtension(liveInstalled) },
                                 colors = ButtonDefaults.buttonColors(containerColor = SheetBrand, contentColor = SheetOnBrand),

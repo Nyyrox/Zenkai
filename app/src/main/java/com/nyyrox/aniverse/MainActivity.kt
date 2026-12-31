@@ -120,6 +120,10 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
         } catch (_: Throwable) {}
     }
 
+    override fun attachBaseContext(newBase: android.content.Context) {
+        super.attachBaseContext(com.nyyrox.aniverse.util.ZenkaiLocaleManager.wrapContext(newBase))
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         try {
             System.setProperty("java.net.preferIPv4Stack", "true")
@@ -153,8 +157,23 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
         com.styropyr0.prismal.internal.PrismalAgslAssets.bind(applicationContext.assets)
     }
 
-    // Initialize notification channel; runtime POST_NOTIFICATIONS prompt is deferred until needed.
+    // Initialize notification channel and request POST_NOTIFICATIONS on Android 13+
     ZenkaiNotificationHelper.createNotificationChannel(this)
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        runCatching {
+            if (androidx.core.content.ContextCompat.checkSelfPermission(
+                    this,
+                    android.Manifest.permission.POST_NOTIFICATIONS
+                ) != android.content.pm.PackageManager.PERMISSION_GRANTED
+            ) {
+                androidx.core.app.ActivityCompat.requestPermissions(
+                    this,
+                    arrayOf(android.Manifest.permission.POST_NOTIFICATIONS),
+                    1001
+                )
+            }
+        }
+    }
 
         try {
             registerReceiver(
@@ -214,6 +233,10 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
                         host.contains("weebcentral") || host.contains("compsci88") -> {
                             requestBuilder.header("Referer", "https://weebcentral.com/")
                             requestBuilder.header("Origin", "https://weebcentral.com")
+                        }
+                        host.contains("mfcdn") || host.contains("mangafire") -> {
+                            requestBuilder.header("Referer", "https://mangafire.to/")
+                            requestBuilder.header("Origin", "https://mangafire.to")
                         }
                     }
                     chain.proceed(requestBuilder.build())
@@ -291,15 +314,15 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
                 }
             }
             CompositionLocalProvider(LocalDensity provides fixedDensity) {
-                val showWinterSplash = androidx.compose.runtime.saveable.rememberSaveable {
-                    mutableStateOf(com.nyyrox.aniverse.ui.components.winter.WinterSeason.isActive)
+                val showNewYearSplash = androidx.compose.runtime.saveable.rememberSaveable {
+                    mutableStateOf(true)
                 }
                 Box(Modifier.fillMaxSize()) {
                     App(deepLinkUri = deepLinkUriState.value)
                     com.nyyrox.aniverse.player.MiniPlayerHost()
-                    if (showWinterSplash.value) {
-                        com.nyyrox.aniverse.ui.components.winter.WinterSplash {
-                            showWinterSplash.value = false
+                    if (showNewYearSplash.value) {
+                        com.nyyrox.aniverse.ui.components.NewYearSplash {
+                            showNewYearSplash.value = false
                         }
                     }
                 }

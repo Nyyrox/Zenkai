@@ -839,9 +839,9 @@ fun App(vm: MainViewModel = viewModel(), deepLinkUri: String? = null) {
                         AnimatedContent(
                             targetState = baseRoute,
                             transitionSpec = {
-                                val spec = tween<androidx.compose.ui.unit.IntOffset>(350, easing = androidx.compose.animation.core.CubicBezierEasing(0.2f, 0f, 0f, 1f))
-                                (slideInHorizontally(spec) { direction * it / 8 } + fadeIn(tween(250, 80))) togetherWith
-                                    (androidx.compose.animation.slideOutHorizontally(spec) { -direction * it / 8 } + fadeOut(tween(90)))
+                                val enter = fadeIn(tween(220)) + androidx.compose.animation.scaleIn(initialScale = 0.96f, animationSpec = tween(240))
+                                val exit = fadeOut(tween(160))
+                                (enter togetherWith exit).apply { targetContentZIndex = 1f }
                             },
                             label = "route_transition"
                         ) { screen ->
@@ -1254,6 +1254,44 @@ fun App(vm: MainViewModel = viewModel(), deepLinkUri: String? = null) {
                                     )
                                 }
 
+                                screen == "character_hub" -> {
+                                    com.nyyrox.aniverse.ui.screens.character.CharacterIntelligenceHubScreen(
+                                        onBack = { pop() },
+                                        onOpenCharacter = { cid -> push("character_intel:$cid") },
+                                        onOpenBattle = { a, b -> push("character_battle:$a:$b") }
+                                    )
+                                }
+
+                                screen == "anime_battle" -> {
+                                    com.nyyrox.aniverse.ui.screens.character.AnimeBattleScreen(
+                                        onBack = { pop() },
+                                        onOpenHub = { switchTab("hub") }
+                                    )
+                                }
+
+                                screen.startsWith("character_intel:") -> {
+                                    val cid = screen.removePrefix("character_intel:").toIntOrNull() ?: 0
+                                    com.nyyrox.aniverse.ui.screens.character.CharacterIntelligenceDetailScreen(
+                                        characterId = cid,
+                                        onBack = { pop() },
+                                        onOpenCharacter = { nextCid -> push("character_intel:$nextCid") },
+                                        onOpenAnime = { aid -> push("detail:$aid") },
+                                        onOpenBattle = { a, b -> push("character_battle:$a:$b") }
+                                    )
+                                }
+
+                                screen.startsWith("character_battle:") -> {
+                                    val parts = screen.removePrefix("character_battle:").split(":")
+                                    val idA = parts.getOrNull(0)?.toIntOrNull() ?: 0
+                                    val idB = parts.getOrNull(1)?.toIntOrNull() ?: 0
+                                    com.nyyrox.aniverse.ui.screens.character.CharacterBattleScreen(
+                                        charIdA = idA,
+                                        charIdB = idB,
+                                        onBack = { pop() },
+                                        onOpenCharacter = { cid -> push("character_intel:$cid") }
+                                    )
+                                }
+
                                 screen == "ascension" -> {
                                     AscensionScreen(
                                         vm = vm,
@@ -1548,14 +1586,19 @@ fun App(vm: MainViewModel = viewModel(), deepLinkUri: String? = null) {
                         val isDetailCovered = currentRoute.startsWith("player:") ||
                             currentRoute.startsWith("movie_player:") ||
                             currentRoute.startsWith("movie_player_ext:") ||
+                            currentRoute.startsWith("character_intel:") ||
+                            currentRoute.startsWith("character_battle:") ||
+                            currentRoute == "character_hub" ||
                             currentRoute.startsWith("manga_reader:") ||
                             currentRoute.startsWith("novel_reader:") ||
                             vm.activeDetailMangaId != null ||
                             vm.activeDetailNovelSlug != null
                         androidx.compose.animation.AnimatedVisibility(
-                            visible = activeAnimeId != null,
-                            enter = fadeIn(tween(200)),
-                            exit = fadeOut(tween(0))
+                            visible = activeAnimeId != null &&
+                                !currentRoute.startsWith("character_intel:") &&
+                                !currentRoute.startsWith("character_battle:"),
+                            enter = fadeIn(tween(220)) + androidx.compose.animation.scaleIn(initialScale = 0.96f, animationSpec = tween(240)),
+                            exit = fadeOut(tween(160))
                         ) {
                             if (activeAnimeId != null) {
                                 DetailScreen(
@@ -1572,7 +1615,8 @@ fun App(vm: MainViewModel = viewModel(), deepLinkUri: String? = null) {
                                         playerOpenedFromDetail = true
                                         push("player:$id:$ep:${prov.id}")
                                     },
-                                    isCovered = isDetailCovered
+                                    isCovered = isDetailCovered,
+                                    onCharacterClick = { cid -> push("character_intel:$cid") }
                                 )
                             }
                         }
@@ -1581,8 +1625,8 @@ fun App(vm: MainViewModel = viewModel(), deepLinkUri: String? = null) {
                         val activeMangaId = vm.activeDetailMangaId
                         androidx.compose.animation.AnimatedVisibility(
                             visible = activeMangaId != null,
-                            enter = fadeIn(tween(200)),
-                            exit = fadeOut(tween(0))
+                            enter = fadeIn(tween(220)) + androidx.compose.animation.scaleIn(initialScale = 0.96f, animationSpec = tween(240)),
+                            exit = fadeOut(tween(160))
                         ) {
                             if (activeMangaId != null) {
                                 MangaDetailScreen(
@@ -1623,8 +1667,8 @@ fun App(vm: MainViewModel = viewModel(), deepLinkUri: String? = null) {
                         val activeNovelSlug = vm.activeDetailNovelSlug
                         androidx.compose.animation.AnimatedVisibility(
                             visible = activeNovelSlug != null,
-                            enter = fadeIn(tween(200)),
-                            exit = fadeOut(tween(0))
+                            enter = fadeIn(tween(220)) + androidx.compose.animation.scaleIn(initialScale = 0.96f, animationSpec = tween(240)),
+                            exit = fadeOut(tween(160))
                         ) {
                             if (activeNovelSlug != null) {
                                 NovelDetailScreen(
@@ -1738,8 +1782,8 @@ fun App(vm: MainViewModel = viewModel(), deepLinkUri: String? = null) {
                         val isMangaReaderActive = currentRoute.startsWith("manga_reader:")
                         androidx.compose.animation.AnimatedVisibility(
                             visible = isMangaReaderActive,
-                            enter = fadeIn(tween(200)),
-                            exit = fadeOut(tween(200))
+                            enter = fadeIn(tween(220)) + androidx.compose.animation.scaleIn(initialScale = 0.96f, animationSpec = tween(240)),
+                            exit = fadeOut(tween(160))
                         ) {
                             if (isMangaReaderActive) {
                                 MangaReaderScreen(
@@ -1764,8 +1808,8 @@ fun App(vm: MainViewModel = viewModel(), deepLinkUri: String? = null) {
                         val isNovelReaderActive = currentRoute.startsWith("novel_reader:")
                         androidx.compose.animation.AnimatedVisibility(
                             visible = isNovelReaderActive,
-                            enter = fadeIn(tween(200)),
-                            exit = fadeOut(tween(200))
+                            enter = fadeIn(tween(220)) + androidx.compose.animation.scaleIn(initialScale = 0.96f, animationSpec = tween(240)),
+                            exit = fadeOut(tween(160))
                         ) {
                             if (isNovelReaderActive) {
                                 NovelReaderScreen(

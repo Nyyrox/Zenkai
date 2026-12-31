@@ -1,4 +1,5 @@
 package com.nyyrox.aniverse.ui.screens
+import com.nyyrox.aniverse.ui.components.zenkaiPageFlipTransition
 import com.nyyrox.aniverse.ui.theme.mochyPress
 import kotlinx.coroutines.isActive
 import androidx.compose.material.icons.filled.PlayArrow
@@ -835,9 +836,10 @@ fun NovelReaderScreen(
                         }
                     }
                 } else {
-                    // Paged Mode (Horizontal swipe / tap)
+                    // Paged Mode (Horizontal swipe / tap with RTL & LTR 3D page-flip transition)
                     HorizontalPager(
                         state = pagerState,
+                        reverseLayout = settings.isRtl,
                         modifier = Modifier
                             .fillMaxSize()
                             .padding(
@@ -849,7 +851,14 @@ fun NovelReaderScreen(
                     ) { pageIndex ->
                         val para = content.paragraphs.getOrNull(pageIndex).orEmpty()
                         Box(
-                            modifier = Modifier.fillMaxSize(),
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .zenkaiPageFlipTransition(
+                                    pagerState = pagerState,
+                                    page = pageIndex,
+                                    isRtl = settings.isRtl,
+                                    enabled = settings.pageFlipAnimation
+                                ),
                             contentAlignment = Alignment.Center
                         ) {
                             if (para.startsWith("[img]") && para.endsWith("[/img]")) {
@@ -1428,435 +1437,74 @@ fun NovelReaderScreen(
                     }
                 }
             }
-            // ── Top Level Reader Customization Sheet ───────────────────────
+            // ── Unified Material 3 Reader Customization Sheet ───────────────
             if (showSettingsSheet) {
-                ModalBottomSheet(
-                    onDismissRequest = { showSettingsSheet = false },
-                    sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-                    containerColor = Color(0xFF141416),
-                    shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-                    contentColor = Color.White
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .verticalScroll(rememberScrollState())
-                            .padding(horizontal = 22.dp, vertical = 12.dp),
-                        verticalArrangement = Arrangement.spacedBy(16.dp)
-                    ) {
-                        Text(
-                            text = "Reader Customization",
-                            fontSize = 18.sp,
-                            fontWeight = FontWeight.Black,
-                            color = Color.White
-                        )
-
-                        // 0. Reading Mode Selector (Continuous Scroll vs Paged)
-                        Column {
-                            Text("Reading Mode", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = OttTextSecondary)
-                            Spacer(Modifier.height(8.dp))
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                val isScroll = settings.isContinuousScroll
-                                Box(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .clip(CircleShape)
-                                        .background(if (isScroll) Color.White else Color(0xFF1C1C1F))
-                                        .clickable {
-                                            if (!isScroll) vm.updateNovelReaderSettings(settings.copy(isContinuousScroll = true))
-                                        }
-                                        .padding(vertical = 10.dp),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Text(
-                                        text = "Continuous Scroll",
-                                        fontSize = 12.sp,
-                                        fontWeight = if (isScroll) FontWeight.Bold else FontWeight.Medium,
-                                        color = if (isScroll) Color.Black else Color(0xFF9A9AA0)
-                                    )
-                                }
-                                Box(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .clip(CircleShape)
-                                        .background(if (!isScroll) Color.White else Color(0xFF1C1C1F))
-                                        .clickable {
-                                            if (isScroll) vm.updateNovelReaderSettings(settings.copy(isContinuousScroll = false))
-                                        }
-                                        .padding(vertical = 10.dp),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Text(
-                                        text = "Paged (Flip)",
-                                        fontSize = 12.sp,
-                                        fontWeight = if (!isScroll) FontWeight.Bold else FontWeight.Medium,
-                                        color = if (!isScroll) Color.Black else Color(0xFF9A9AA0)
-                                    )
-                                }
-                            }
-                        }
-
-                        // Auto-Scroll Speed / Timer
-                        Column {
-                            if (settings.isContinuousScroll) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text("Auto Scroll Speed", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color(0xFF9A9AA0))
-                                    Text("%.1fx".format(java.util.Locale.US, autoScrollSpeed), fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color.White)
-                                }
-                                Slider(
-                                    value = autoScrollSpeed,
-                                    onValueChange = { autoScrollSpeed = it },
-                                    valueRange = 0.5f..6.0f,
-                                    steps = 10,
-                                    colors = SliderDefaults.colors(
-                                        thumbColor = Color.White,
-                                        activeTrackColor = Color.White,
-                                        inactiveTrackColor = Color.White.copy(alpha = 0.20f)
-                                    )
-                                )
-                            } else {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text("Page Flip Interval", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color(0xFF9A9AA0))
-                                    Text("${autoFlipSeconds}s", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color.White)
-                                }
-                                Slider(
-                                    value = autoFlipSeconds.toFloat(),
-                                    onValueChange = { autoFlipSeconds = it.toInt() },
-                                    valueRange = 2f..20f,
-                                    steps = 8,
-                                    colors = SliderDefaults.colors(
-                                        thumbColor = Color.White,
-                                        activeTrackColor = Color.White,
-                                        inactiveTrackColor = Color.White.copy(alpha = 0.20f)
-                                    )
-                                )
-                            }
-                        }
-
-                        // 1. Page Texture & Style (Plain, Lined, Cracked, Deckled)
-                        Column {
-                            Text("Page Texture & Style", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = OttTextSecondary)
-                            Spacer(Modifier.height(8.dp))
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .horizontalScroll(rememberScrollState()),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                NovelPageStyle.entries.forEach { style ->
-                                    val isSelected = settings.pageStyle == style
-                                    Box(
-                                        modifier = Modifier
-                                            .clip(CircleShape)
-                                            .background(if (isSelected) Color.White else Color(0xFF1C1C1F))
-                                            .clickable {
-                                                vm.updateNovelReaderSettings(settings.copy(pageStyle = style))
-                                            }
-                                            .padding(horizontal = 14.dp, vertical = 9.dp),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Text(
-                                            text = style.displayName,
-                                            fontSize = 11.5.sp,
-                                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
-                                            color = if (isSelected) Color.Black else Color(0xFF9A9AA0)
-                                        )
-                                    }
-                                }
-                            }
-                        }
-
-                        // 2. Paper Color & Theme
-                        Column {
-                            Text("Paper Theme", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = OttTextSecondary)
-                            Spacer(Modifier.height(8.dp))
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .horizontalScroll(rememberScrollState()),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                NovelReaderTheme.entries.forEach { th ->
-                                    val isSelected = settings.theme == th
-                                    Box(
-                                        modifier = Modifier
-                                            .width(100.dp)
-                                            .height(44.dp)
-                                            .clip(RoundedCornerShape(14.dp))
-                                            .background(th.backgroundColor)
-                                            .clickable {
-                                                vm.updateNovelReaderSettings(settings.copy(theme = th))
-                                            },
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Text(
-                                            text = th.displayName,
-                                            fontSize = 10.5.sp,
-                                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
-                                            color = th.textColor,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.padding(horizontal = 6.dp)
-                                        )
-                                    }
-                                }
-                            }
-                        }
-
-                        // 3. Ink / Text Color Customization
-                        Column {
-                            Text("Text Ink Color", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = OttTextSecondary)
-                            Spacer(Modifier.height(8.dp))
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .horizontalScroll(rememberScrollState()),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                NovelTextColor.entries.forEach { textColorOpt ->
-                                    val isSelected = settings.customTextColor == textColorOpt
-                                    val displayColor = if (textColorOpt.color != Color.Unspecified) textColorOpt.color else settings.theme.textColor
-
-                                    Row(
-                                        modifier = Modifier
-                                            .clip(OttPillShape)
-                                            .background(if (isSelected) settings.theme.accentColor.copy(alpha = 0.22f) else Color(0x14FFFFFF))
-                                            .clickable {
-                                                vm.updateNovelReaderSettings(settings.copy(customTextColor = textColorOpt))
-                                            }
-                                            .padding(horizontal = 10.dp, vertical = 7.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(14.dp)
-                                                .clip(CircleShape)
-                                                .background(displayColor)
-                                        )
-                                        Spacer(Modifier.width(6.dp))
-                                        Text(
-                                            text = textColorOpt.displayName,
-                                            fontSize = 11.sp,
-                                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
-                                            color = if (isSelected) Color.White else OttTextSecondary
-                                        )
-                                    }
-                                }
-                            }
-                        }
-
-                        // 4. Font Size (Slider + Stepper)
-                        Column {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Text("Font Size", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = OttTextSecondary)
-                                Text("${settings.fontSize.toInt()}sp", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color.White)
-                            }
-                            Slider(
-                                value = settings.fontSize,
-                                onValueChange = { vm.updateNovelReaderSettings(settings.copy(fontSize = it)) },
-                                valueRange = 13f..28f,
-                                steps = 14,
-                                colors = SliderDefaults.colors(
-                                    thumbColor = settings.theme.accentColor,
-                                    activeTrackColor = settings.theme.accentColor,
-                                    inactiveTrackColor = Color(0x30FFFFFF)
-                                )
-                            )
-                        }
-
-                        // 5. Font Family Selector
-                        Column {
-                            Text("Font Family", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = OttTextSecondary)
-                            Spacer(Modifier.height(8.dp))
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                NovelFontFamily.entries.forEach { fam ->
-                                    val isSelected = settings.fontFamily == fam
-                                    Box(
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .clip(OttPillShape)
-                                            .background(if (isSelected) settings.theme.accentColor else Color(0x18FFFFFF))
-                                            .clickable {
-                                                vm.updateNovelReaderSettings(settings.copy(fontFamily = fam))
-                                            }
-                                            .padding(vertical = 8.dp),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Text(
-                                            text = fam.displayName,
-                                            fontFamily = fam.fontFamily,
-                                            fontSize = 11.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = if (isSelected) Color.White else OttTextSecondary
-                                        )
-                                    }
-                                }
-                            }
-                        }
-
-                        // 6. Line Height / Spacing
-                        Column {
-                            Text("Line Spacing", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = OttTextSecondary)
-                            Spacer(Modifier.height(8.dp))
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                listOf(1.4f to "Compact", 1.75f to "Standard", 2.1f to "Relaxed").forEach { (height, label) ->
-                                    val isSelected = kotlin.math.abs(settings.lineHeight - height) < 0.1f
-                                    Box(
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .clip(OttPillShape)
-                                            .background(if (isSelected) settings.theme.accentColor else Color(0x18FFFFFF))
-                                            .clickable {
-                                                vm.updateNovelReaderSettings(settings.copy(lineHeight = height))
-                                            }
-                                            .padding(vertical = 8.dp),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Text(
-                                            text = label,
-                                            fontSize = 11.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = if (isSelected) Color.White else OttTextSecondary
-                                        )
-                                    }
-                                }
-                            }
-                        }
-
-                        // 7. Reading Mode (Continuous Scroll vs Paged Mode)
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Column {
-                                Text("Continuous Scroll", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color.White)
-                                Text("Scroll vertically vs horizontal pages", fontSize = 10.sp, color = OttTextSecondary)
-                            }
-                            Switch(
-                                checked = settings.isContinuousScroll,
-                                onCheckedChange = {
-                                    vm.updateNovelReaderSettings(settings.copy(isContinuousScroll = it))
-                                },
-                                colors = SwitchDefaults.colors(
-                                    checkedThumbColor = Color.White,
-                                    checkedTrackColor = settings.theme.accentColor
-                                )
-                            )
-                        }
-
-                        // 8. Paragraph Indentation Toggle
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Column {
-                                Text("Indent Paragraphs", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color.White)
-                                Text("Traditional book paragraph indent", fontSize = 10.sp, color = OttTextSecondary)
-                            }
-                            Switch(
-                                checked = settings.indentParagraphs,
-                                onCheckedChange = {
-                                    vm.updateNovelReaderSettings(settings.copy(indentParagraphs = it))
-                                },
-                                colors = SwitchDefaults.colors(
-                                    checkedThumbColor = Color.White,
-                                    checkedTrackColor = settings.theme.accentColor
-                                )
-                            )
-                        }
-
-                        // 9. Brightness Dimmer Slider
-                        Column {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Text("Night Dimmer", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = OttTextSecondary)
-                                Text("${(settings.brightness * 100).toInt()}%", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color.White)
-                            }
-                            Slider(
-                                value = settings.brightness,
-                                onValueChange = { vm.updateNovelReaderSettings(settings.copy(brightness = it)) },
-                                valueRange = 0.3f..1.0f,
-                                colors = SliderDefaults.colors(
-                                    thumbColor = settings.theme.accentColor,
-                                    activeTrackColor = settings.theme.accentColor,
-                                    inactiveTrackColor = Color(0x30FFFFFF)
-                                )
-                            )
-                        }
-
-                        // 10. Read Aloud (Google Built-in TTS) Shortcut
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(Color(0x16FFFFFF))
-                                .clickable {
-                                    showSettingsSheet = false
-                                    showTtsSheet = true
-                                }
-                                .padding(horizontal = 14.dp, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Icon(
-                                    Icons.Default.RecordVoiceOver,
-                                    contentDescription = null,
-                                    tint = settings.theme.accentColor,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                                Column {
-                                    Text(
-                                        text = "Read Aloud (Google TTS)",
-                                        fontSize = 13.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = Color.White
-                                    )
-                                    Text(
-                                        text = "Voice speed, pitch & narration controls",
-                                        fontSize = 10.sp,
-                                        color = OttTextSecondary
-                                    )
-                                }
-                            }
-                            Icon(
-                                Icons.Default.ChevronRight,
-                                contentDescription = null,
-                                tint = OttTextSecondary,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-
-                        Spacer(Modifier.height(10.dp))
-                    }
+                val themes = NovelReaderTheme.entries
+                val selectedThemeIdx = themes.indexOf(settings.theme).coerceAtLeast(0)
+                val selectedModeKey = when {
+                    settings.isContinuousScroll -> "CONTINUOUS"
+                    settings.isRtl -> "PAGED_RTL"
+                    else -> "PAGED_LTR"
                 }
+                com.nyyrox.aniverse.ui.components.ZenkaiUnifiedReaderSettingsSheet(
+                    title = "Reader Settings",
+                    isNovel = true,
+                    readingModeOptions = listOf(
+                        "CONTINUOUS" to "Continuous",
+                        "PAGED_LTR" to "Paged (LTR)",
+                        "PAGED_RTL" to "Paged (RTL)"
+                    ),
+                    selectedReadingMode = selectedModeKey,
+                    onSelectReadingMode = { key ->
+                        when (key) {
+                            "CONTINUOUS" -> vm.updateNovelReaderSettings(settings.copy(isContinuousScroll = true))
+                            "PAGED_LTR" -> vm.updateNovelReaderSettings(settings.copy(isContinuousScroll = false, isRtl = false))
+                            "PAGED_RTL" -> vm.updateNovelReaderSettings(settings.copy(isContinuousScroll = false, isRtl = true))
+                        }
+                    },
+                    tapZoneMode = settings.tapZoneMode,
+                    onSelectTapZoneMode = { vm.updateNovelReaderSettings(settings.copy(tapZoneMode = it)) },
+                    fontSize = settings.fontSize,
+                    onFontSizeChange = { vm.updateNovelReaderSettings(settings.copy(fontSize = it)) },
+                    fontFamilyOptions = NovelFontFamily.entries.map { it.name to it.displayName },
+                    selectedFontFamily = settings.fontFamily.name,
+                    onSelectFontFamily = { k ->
+                        runCatching { NovelFontFamily.valueOf(k) }.getOrNull()?.let { ff ->
+                            vm.updateNovelReaderSettings(settings.copy(fontFamily = ff))
+                        }
+                    },
+                    lineHeightOptions = listOf(1.4f to "Compact", 1.75f to "Normal", 2.1f to "Relaxed"),
+                    selectedLineHeight = settings.lineHeight,
+                    onSelectLineHeight = { vm.updateNovelReaderSettings(settings.copy(lineHeight = it)) },
+                    bgOptions = themes.map { it.displayName to it.backgroundColor },
+                    selectedBgIndex = selectedThemeIdx,
+                    onSelectBgIndex = { idx ->
+                        themes.getOrNull(idx)?.let { th ->
+                            vm.updateNovelReaderSettings(settings.copy(theme = th))
+                        }
+                    },
+                    pageFlipAnimation = settings.pageFlipAnimation,
+                    onTogglePageFlipAnimation = { vm.updateNovelReaderSettings(settings.copy(pageFlipAnimation = it)) },
+                    showPageNumber = settings.showPageNumber,
+                    onToggleShowPageNumber = { vm.updateNovelReaderSettings(settings.copy(showPageNumber = it)) },
+                    fullscreen = settings.fullscreen,
+                    onToggleFullscreen = { vm.updateNovelReaderSettings(settings.copy(fullscreen = it)) },
+                    keepScreenOn = settings.keepScreenOn,
+                    onToggleKeepScreenOn = { vm.updateNovelReaderSettings(settings.copy(keepScreenOn = it)) },
+                    brightness = settings.brightness,
+                    onBrightnessChange = { vm.updateNovelReaderSettings(settings.copy(brightness = it)) },
+                    filterOptions = NovelPageStyle.entries.map { it.name to it.displayName },
+                    selectedFilter = settings.pageStyle.name,
+                    onSelectFilter = { k ->
+                        runCatching { NovelPageStyle.valueOf(k) }.getOrNull()?.let { ps ->
+                            vm.updateNovelReaderSettings(settings.copy(pageStyle = ps))
+                        }
+                    },
+                    indentParagraphs = settings.indentParagraphs,
+                    onToggleIndentParagraphs = { vm.updateNovelReaderSettings(settings.copy(indentParagraphs = it)) },
+                    onOpenTtsSheet = { showTtsSheet = true },
+                    onDismiss = { showSettingsSheet = false }
+                )
             }
         }
 

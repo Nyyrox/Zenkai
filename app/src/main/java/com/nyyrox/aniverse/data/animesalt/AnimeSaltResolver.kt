@@ -67,8 +67,9 @@ object AnimeSaltResolver {
             .build()
     }
 
-    private const val BASE_URL = "https://animesalt.cx"
+    private const val BASE_URL = "https://animesalt.pw"
     private val MIRROR_URLS = listOf(
+        "https://animesalt.pw",
         "https://animesalt.cx",
         "https://animesalt.ac",
         "https://animesalt.ro",

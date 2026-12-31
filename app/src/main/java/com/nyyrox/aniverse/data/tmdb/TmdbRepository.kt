@@ -111,7 +111,26 @@ object TmdbRepository {
         val cleanPath = if (endpointPath.startsWith("/")) endpointPath else "/$endpointPath"
         val querySuffix = if (queryParams.isBlank()) "" else "?$queryParams"
 
-        // Tier 1: Zenkai Web CF Gateway (Primary: https://zenkai.cfd/api/movies) with Barrier Auth
+        // Tier 1: Aniversee Vercel TMDB Edge Proxy (Primary: fastest, bypasses regional ISP blocks)
+        try {
+            val url = "$TMDB_VERCEL_BASE$cleanPath$querySuffix"
+            val req = Request.Builder()
+                .url(url)
+                .addHeader("Accept", "application/json")
+                .addHeader("User-Agent", APP_USER_AGENT)
+                .build()
+
+            client.newCall(req).execute().use { resp ->
+                if (resp.isSuccessful) {
+                    val body = resp.body.string()
+                    if (body.isNotBlank() && (body.startsWith("{") || body.startsWith("["))) {
+                        return@withContext body
+                    }
+                }
+            }
+        } catch (_: Exception) {}
+
+        // Tier 2: Zenkai Web CF Gateway (Fallback: https://zenkai.cfd/api/movies) with Barrier Auth
         try {
             val url = "$ZENKAI_WEB_PRIMARY$cleanPath$querySuffix"
             val req = Request.Builder()
@@ -132,28 +151,7 @@ object TmdbRepository {
             }
         } catch (_: Exception) {}
 
-        // Tier 2: Zenkai Web CF Pages (Fallback: https://zenkaii.pages.dev/api/movies) with Barrier Auth
-        try {
-            val url = "$ZENKAI_WEB_PAGES$cleanPath$querySuffix"
-            val req = Request.Builder()
-                .url(url)
-                .addHeader("Accept", "application/json")
-                .addHeader("X-Zenkai-Barrier", BARRIER_TOKEN)
-                .addHeader("X-Zenkai-Client", CLIENT_ID)
-                .addHeader("User-Agent", APP_USER_AGENT)
-                .build()
-
-            client.newCall(req).execute().use { resp ->
-                if (resp.isSuccessful) {
-                    val body = resp.body.string()
-                    if (body.isNotBlank() && (body.startsWith("{") || body.startsWith("["))) {
-                        return@withContext body
-                    }
-                }
-            }
-        } catch (_: Exception) {}
-
-        // Tier 3: Direct TMDB API fallback (using API key & bearer token)
+        // Tier 3: Direct TMDB API fallback (in-APK fetch using API key & bearer token)
         try {
             val sep = if (queryParams.isBlank()) "?" else "?$queryParams&"
             val directUrl = "$TMDB_DIRECT_API_BASE$cleanPath${sep}api_key=$TMDB_API_KEY"
@@ -473,7 +471,7 @@ object TmdbRepository {
         year: Int? = null,
         format: String? = null
     ): TmdbArtwork? = withContext(Dispatchers.IO) {
-        val cacheKey = "$anilistId::${title.lowercase(Locale.US)}"
+        val cacheKey = "$anilistId::${title.lowercase(Locale.US)}::${year ?: 0}::${format.orEmpty()}"
         if (artworkCache.containsKey(cacheKey)) return@withContext artworkCache[cacheKey]
 
         val resolved = resolveTmdbId(anilistId, title, year, format) ?: run {

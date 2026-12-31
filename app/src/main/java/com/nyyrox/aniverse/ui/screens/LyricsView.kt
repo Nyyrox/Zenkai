@@ -72,6 +72,8 @@ private fun Lines(state: MusicPlayerState, focus: Boolean) {
     val position = smoothPosition(state)
     val active by rememberUpdatedState(lines.indexOfLast { position >= it.startMillis }.coerceAtLeast(0))
     val list = rememberLazyListState()
+    val arrive = remember(lines) { androidx.compose.animation.core.Animatable(0f) }
+    LaunchedEffect(lines) { arrive.animateTo(1f, tween(1000, easing = androidx.compose.animation.core.LinearEasing)) }
     val dragged by list.interactionSource.collectIsDraggedAsState()
     var browsing by remember { mutableStateOf(false) }
     // Only a finger drag counts as browsing; auto-scroll must not switch the blur off.
@@ -139,7 +141,10 @@ private fun Lines(state: MusicPlayerState, focus: Boolean) {
                         .graphicsLayer {
                             scaleX = scale
                             scaleY = scale
-                            this.alpha = alpha
+                            // stagger outward from the active line
+                            val k = FastOutSlowInEasing.transform(((arrive.value - distance.coerceAtMost(6) * 0.08f) / 0.5f).coerceIn(0f, 1f))
+                            this.alpha = alpha * k
+                            translationY = (1f - k) * 56.dp.toPx()
                             transformOrigin = TransformOrigin(0f, 0.5f)
                         }
                         .blur(blur, BlurredEdgeTreatment.Unbounded)

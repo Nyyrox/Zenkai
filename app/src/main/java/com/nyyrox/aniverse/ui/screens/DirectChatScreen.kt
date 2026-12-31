@@ -1257,13 +1257,21 @@ fun DirectChatMessageItem(
                             }
                         }
                         else -> {
-                            Text(
-                                text = cleanText,
-                                color = if (isCurrentUser) Color.White else Color(0xFFF1F5F9),
-                                fontSize = 13.5.sp,
-                                lineHeight = 19.sp,
-                                fontWeight = FontWeight.Normal
-                            )
+                            val firstUrl = remember(cleanText) {
+                                Regex("""https?://[^\s<>"']+""", RegexOption.IGNORE_CASE).find(cleanText)?.value
+                            }
+                            Column {
+                                Text(
+                                    text = cleanText,
+                                    color = if (isCurrentUser) Color.White else Color(0xFFF1F5F9),
+                                    fontSize = 13.5.sp,
+                                    lineHeight = 19.sp,
+                                    fontWeight = FontWeight.Normal
+                                )
+                                if (!firstUrl.isNullOrBlank()) {
+                                    CommunitySocialMediaCard(url = firstUrl)
+                                }
+                            }
                         }
                     }
                 }

@@ -1,5 +1,6 @@
 package com.nyyrox.aniverse.ui.screens
 
+import androidx.compose.ui.graphics.Color
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.CubicBezierEasing
@@ -25,8 +26,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -66,14 +67,14 @@ private val SettingsFont = FontFamily(androidx.compose.ui.text.font.Font(R.font.
 private val Ease = CubicBezierEasing(0.32f, 0.72f, 0f, 1f)
 
 private enum class Page(val title: String, val icon: ImageVector, val blurb: String) {
-    Equaliser("Equaliser & Audio FX", Icons.Default.GraphicEq, "5-band EQ, 8D Audio, Slowed + Reverb, Nightcore & more"),
-    Downloads("Downloads", Icons.Default.Download, "Offline songs, Wi-Fi only"),
-    Playback("Playback", Icons.Default.PlayCircleOutline, "Speed, sleep timer, skip silence"),
-    Content("Content Preferences", Icons.Default.Tune, "What shows on Home"),
-    Appearance("Appearance", Icons.Default.Palette, "4 player designs and lyrics"),
-    Performance("Performance", Icons.Default.Speed, "Smoother on slower phones"),
-    Storage("Storage", Icons.Default.Storage, "Downloads and history"),
-    Network("Network", Icons.Default.SignalCellularAlt, "Audio quality on Wi-Fi / data"),
+    Equaliser("Equaliser & Audio FX", Icons.Rounded.GraphicEq, "5-band EQ, 8D Audio, Slowed + Reverb, Nightcore & more"),
+    Downloads("Downloads", Icons.Rounded.Download, "Offline songs, Wi-Fi only"),
+    Playback("Playback", Icons.Rounded.PlayCircleOutline, "Speed, sleep timer, skip silence"),
+    Content("Content Preferences", Icons.Rounded.Tune, "What shows on Home"),
+    Appearance("Appearance", Icons.Rounded.Palette, "5 player designs and lyrics"),
+    Performance("Performance", Icons.Rounded.Speed, "Smoother on slower phones"),
+    Storage("Storage", Icons.Rounded.Storage, "Downloads and history"),
+    Network("Network", Icons.Rounded.SignalCellularAlt, "Audio quality on Wi-Fi / data"),
 }
 
 /** One searchable row. [content] draws itself so every row type can live in one list. */
@@ -99,11 +100,11 @@ internal fun MusicSettingsScreen(onDismiss: () -> Unit) {
             Column(Modifier.fillMaxSize().systemBarsPadding()) {
                 Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = 8.dp, top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                     IconButton({ if (page != null) pageName = null else onDismiss() }) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back")
+                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back")
                     }
                     Text(
                         page?.title ?: "Music settings",
-                        fontFamily = SettingsFont, fontSize = 22.sp, fontWeight = FontWeight.Bold,
+                        fontFamily = SettingsFont, fontSize = 28.sp, fontWeight = FontWeight.ExtraBold,
                         maxLines = 1, overflow = TextOverflow.Ellipsis,
                     )
                 }
@@ -112,8 +113,8 @@ internal fun MusicSettingsScreen(onDismiss: () -> Unit) {
                     targetState = page,
                     transitionSpec = {
                         val forward = targetState != null
-                        (slideInHorizontally(tween(340, easing = Ease)) { if (forward) it / 4 else -it / 4 } + fadeIn(tween(240))) togetherWith
-                            (slideOutHorizontally(tween(260, easing = Ease)) { if (forward) -it / 6 else it / 6 } + fadeOut(tween(140)))
+                        (slideInHorizontally(tween(500, easing = Ease)) { if (forward) it / 4 else -it / 4 } + androidx.compose.animation.scaleIn(tween(500), initialScale = 0.94f) + fadeIn(tween(380))) togetherWith
+                            (slideOutHorizontally(tween(450, easing = Ease)) { if (forward) -it / 6 else it / 6 } + androidx.compose.animation.scaleOut(tween(450), targetScale = 0.9f) + fadeOut(tween(260)))
                     },
                     label = "settingsPage",
                     modifier = Modifier.weight(1f),
@@ -143,8 +144,8 @@ private fun RootPage(query: String, onQuery: (String) -> Unit, open: (Page) -> U
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(20.dp),
                 placeholder = { Text("Search settings") },
-                leadingIcon = { Icon(Icons.Default.Search, null) },
-                trailingIcon = { if (query.isNotEmpty()) IconButton({ onQuery("") }) { Icon(Icons.Default.Close, "Clear") } },
+                leadingIcon = { Icon(Icons.Rounded.Search, null) },
+                trailingIcon = { if (query.isNotEmpty()) IconButton({ onQuery("") }) { Icon(Icons.Rounded.Close, "Clear") } },
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
             )
         }
@@ -190,59 +191,59 @@ private fun settingsFor(page: Page): List<Setting> = when (page) {
         Setting("Live Audio Details", "Codec, sample rate, channels & bitrate", { AudioDetailsCard() }),
     )
     Page.Downloads -> listOf(
-        flagSetting(Icons.Default.Wifi, "Download over Wi-Fi only", "Pause downloads on mobile data", MusicFlag.DownloadWifiOnly),
-        flagSetting(Icons.Default.CloudDownload, "Auto-download on Wi-Fi", "Automatically save songs you play while on Wi-Fi", MusicFlag.AutoDownloadWifi),
-        flagSetting(Icons.Default.OfflinePin, "Smart offline playback", "Prefer downloaded local audio whenever available", MusicFlag.SmartOfflinePlayback),
+        flagSetting(Icons.Rounded.Wifi, "Download over Wi-Fi only", "Pause downloads on mobile data", MusicFlag.DownloadWifiOnly),
+        flagSetting(Icons.Rounded.CloudDownload, "Auto-download on Wi-Fi", "Automatically save songs you play while on Wi-Fi", MusicFlag.AutoDownloadWifi),
+        flagSetting(Icons.Rounded.OfflinePin, "Smart offline playback", "Prefer downloaded local audio whenever available", MusicFlag.SmartOfflinePlayback),
     )
     Page.Playback -> listOf(
         Setting("Audio FX Mode", "Normal, Slowed + Reverb, Speed Up", { AudioFxCard() }),
         Setting("Sleep timer", "Stop playback after a while", { SleepRow() }),
         Setting("Playback speed", "0.5x – 2x", { SpeedRow() }),
-        flagSetting(Icons.Default.GraphicEq, "Skip silence", "Jump over quiet gaps in tracks", MusicFlag.SkipSilence),
-        flagSetting(Icons.Default.Restore, "Remember queue", "Restore your queue when the app reopens", MusicFlag.PersistentQueue),
-        flagSetting(Icons.Default.SkipNext, "Skip unavailable songs", "Move on when a track cannot play", MusicFlag.SkipOnError),
-        flagSetting(Icons.Default.Explicit, "No explicit in autoplay", "Keep explicit songs out of suggestions", MusicFlag.HideExplicit),
+        flagSetting(Icons.Rounded.GraphicEq, "Skip silence", "Jump over quiet gaps in tracks", MusicFlag.SkipSilence),
+        flagSetting(Icons.Rounded.Restore, "Remember queue", "Restore your queue when the app reopens", MusicFlag.PersistentQueue),
+        flagSetting(Icons.Rounded.SkipNext, "Skip unavailable songs", "Move on when a track cannot play", MusicFlag.SkipOnError),
+        flagSetting(Icons.Rounded.Explicit, "No explicit in autoplay", "Keep explicit songs out of suggestions", MusicFlag.HideExplicit),
         Setting("Auto-play similar tracks", "Queue related songs when playing a single track", {
             val on = playerSlice { it.autoPlayRelated }
-            SwitchRow(Icons.Default.AutoAwesome, "Auto-play similar tracks", "Queue related songs when playing a single track", on) { MusicRepository.setAutoPlayRelated(it) }
+            SwitchRow(Icons.Rounded.AutoAwesome, "Auto-play similar tracks", "Queue related songs when playing a single track", on) { MusicRepository.setAutoPlayRelated(it) }
         }),
     )
     Page.Content -> listOf(
-        flagSetting(Icons.Default.History, "Hide Recents", "Remove Continue Listening from Home", MusicFlag.HideRecents),
-        flagSetting(Icons.Default.Person, "Hide Top Songs", "Remove your most-played artist shelf", MusicFlag.HideContinueArtist),
-        flagSetting(Icons.Default.VisibilityOff, "Hide Category Chips", "Remove the mood / genre chips", MusicFlag.HideCategoryChips),
-        flagSetting(Icons.Default.GridView, "Square thumbnails", "Show song art as squares", MusicFlag.SquareThumbnails),
+        flagSetting(Icons.Rounded.History, "Hide Recents", "Remove Continue Listening from Home", MusicFlag.HideRecents),
+        flagSetting(Icons.Rounded.Person, "Hide Top Songs", "Remove your most-played artist shelf", MusicFlag.HideContinueArtist),
+        flagSetting(Icons.Rounded.VisibilityOff, "Hide Category Chips", "Remove the mood / genre chips", MusicFlag.HideCategoryChips),
+        flagSetting(Icons.Rounded.GridView, "Square thumbnails", "Show song art as squares", MusicFlag.SquareThumbnails),
     )
     Page.Appearance -> listOf(
         Setting("Player Design", "Choose from 4 player layouts", { PlayerDesignCard() }),
-        flagSetting(Icons.Default.Fullscreen, "Full-screen cover art", "Run the cover to the edges of the player", MusicFlag.FullScreenCover),
-        flagSetting(Icons.Default.Timer, "Show total duration", "Full length instead of time remaining", MusicFlag.ShowTotalDuration),
-        flagSetting(Icons.Default.Lyrics, "Hide lyrics preview", "Hide the lyric line on the player screen", MusicFlag.HideLyricsPreview),
+        flagSetting(Icons.Rounded.Fullscreen, "Full-screen cover art", "Run the cover to the edges of the player", MusicFlag.FullScreenCover),
+        flagSetting(Icons.Rounded.Timer, "Show total duration", "Full length instead of time remaining", MusicFlag.ShowTotalDuration),
+        flagSetting(Icons.Rounded.Lyrics, "Hide lyrics preview", "Hide the lyric line on the player screen", MusicFlag.HideLyricsPreview),
         Setting("Beat & motion effects", "Poster pulse and ambient motion", {
             val on = playerSlice { it.extraMotionEffects }
-            SwitchRow(Icons.Default.Animation, "Beat & motion effects", "Poster pulse and ambient motion", on) { MusicRepository.setExtraMotionEffects(it) }
+            SwitchRow(Icons.Rounded.Animation, "Beat & motion effects", "Poster pulse and ambient motion", on) { MusicRepository.setExtraMotionEffects(it) }
         }),
-        flagSetting(Icons.Default.BlurOn, "Blurred backdrop", "Blur the cover behind the player", MusicFlag.BlurBackdrop),
+        flagSetting(Icons.Rounded.BlurOn, "Blurred backdrop", "Blur the cover behind the player", MusicFlag.BlurBackdrop),
     )
     Page.Performance -> listOf(
-        flagSetting(Icons.Default.Speed, "Reduce motion", "Turns off beat pulse and shaking — fewer frames to draw", MusicFlag.ReduceMotion),
-        flagSetting(Icons.Default.Bolt, "Light backdrop", "Skip the blur completely (best for low-end phones)", MusicFlag.LightBackdrop),
+        flagSetting(Icons.Rounded.Speed, "Reduce motion", "Turns off beat pulse and shaking — fewer frames to draw", MusicFlag.ReduceMotion),
+        flagSetting(Icons.Rounded.Bolt, "Light backdrop", "Skip the blur completely (best for low-end phones)", MusicFlag.LightBackdrop),
     )
     Page.Storage -> listOf(
         Setting("Downloaded music", "Size on this device", { StorageRow() }),
         Setting("Clear downloads", "Delete every offline song", { ClearDownloadsRow() }),
         Setting("Clear listening history", "Resets Continue Listening and Top Artist", {
-            ActionRow(Icons.Default.DeleteOutline, "Clear listening history", "Resets Continue Listening and Top Artist", danger = true) { MusicRepository.clearHistory() }
+            ActionRow(Icons.Rounded.DeleteOutline, "Clear listening history", "Resets Continue Listening and Top Artist", danger = true) { MusicRepository.clearHistory() }
         }),
     )
     Page.Network -> listOf(
         Setting("On Wi-Fi", "Audio quality", {
             val q = playerSlice { it.audioQuality }
-            QualityRow(Icons.Default.Wifi, "On Wi-Fi", q) { MusicRepository.setAudioQuality(it) }
+            QualityRow(Icons.Rounded.Wifi, "On Wi-Fi", q) { MusicRepository.setAudioQuality(it) }
         }),
         Setting("On mobile data", "Audio quality", {
             val q = playerSlice { it.mobileQuality }
-            QualityRow(Icons.Default.SignalCellularAlt, "On mobile data", q) { MusicRepository.setMobileQuality(it) }
+            QualityRow(Icons.Rounded.SignalCellularAlt, "On mobile data", q) { MusicRepository.setMobileQuality(it) }
         }),
         Setting("Source priority", "Top source plays first with auto fallback", {
             SourcePriorityCard()
@@ -321,14 +322,14 @@ private fun SourcePriorityCard() {
                     enabled = idx > 0,
                     modifier = Modifier.size(32.dp),
                 ) {
-                    Icon(Icons.Default.KeyboardArrowUp, "Move up", Modifier.size(18.dp))
+                    Icon(Icons.Rounded.KeyboardArrowUp, "Move up", Modifier.size(18.dp))
                 }
                 IconButton(
                     onClick = { MusicRepository.moveAudioSourcePriority(idx, idx + 1) },
                     enabled = idx < priority.lastIndex,
                     modifier = Modifier.size(32.dp),
                 ) {
-                    Icon(Icons.Default.KeyboardArrowDown, "Move down", Modifier.size(18.dp))
+                    Icon(Icons.Rounded.KeyboardArrowDown, "Move down", Modifier.size(18.dp))
                 }
             }
         }
@@ -337,14 +338,21 @@ private fun SourcePriorityCard() {
 
 @Composable
 private fun SettingsCard(content: @Composable ColumnScope.() -> Unit) {
+    val enter = remember { androidx.compose.animation.core.Animatable(0f) }
+    androidx.compose.runtime.LaunchedEffect(Unit) { enter.animateTo(1f, tween(550)) }
     Column(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(25.dp)).background(zkColors.card),
+        Modifier.fillMaxWidth()
+            .graphicsLayer {
+                alpha = enter.value
+                translationY = (1f - enter.value) * 48.dp.toPx()
+            }
+            .clip(RoundedCornerShape(32.dp)).background(zkColors.card),
         content = content,
     )
 }
 
 @Composable
-private fun RowDivider() = HorizontalDivider(thickness = 2.dp, color = zkColors.bg)
+private fun RowDivider() = HorizontalDivider(thickness = 4.dp, color = zkColors.bg)
 
 /** Gentle press-in so every row feels alive; the scale is read in the draw phase only. */
 @Composable
@@ -360,8 +368,8 @@ private fun Modifier.settingsPressable(onClick: () -> Unit): Modifier {
 
 @Composable
 private fun IconBadge(icon: ImageVector, tint: androidx.compose.ui.graphics.Color = zkColors.ink) {
-    Box(Modifier.size(40.dp).clip(CircleShape).background(tint.copy(alpha = 0.12f)), Alignment.Center) {
-        Icon(icon, null, Modifier.size(20.dp), tint = tint)
+    Box(Modifier.size(44.dp).clip(RoundedCornerShape(16.dp)).background(MaterialTheme.colorScheme.primaryContainer), Alignment.Center) {
+        Icon(icon, null, Modifier.size(22.dp), tint = if (tint == zkColors.ink) MaterialTheme.colorScheme.onPrimaryContainer else tint)
     }
 }
 
@@ -373,7 +381,7 @@ private fun NavRow(icon: ImageVector, title: String, sub: String?, onClick: () -
             Text(title, fontSize = 16.sp, fontWeight = FontWeight.Medium)
             if (sub != null) Text(sub, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        Icon(Icons.Default.ChevronRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        Icon(Icons.Rounded.ChevronRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
@@ -415,7 +423,7 @@ private fun ChipsRow(icon: ImageVector, title: String, content: @Composable RowS
 @Composable
 private fun SleepRow() {
     val rem = playerSlice { it.sleepTimerRemainingSec }
-    ChipsRow(Icons.Default.Bedtime, "Sleep timer") {
+    ChipsRow(Icons.Rounded.Bedtime, "Sleep timer") {
         listOf<Int?>(null, 15, 30, 45, 60).forEach { mins ->
             val active = if (mins == null) rem == null else rem != null && kotlin.math.abs(rem / 60 - mins) <= 1
             FilterChip(active, { MusicRepository.setSleepTimerMinutes(mins) }, {
@@ -428,7 +436,7 @@ private fun SleepRow() {
 @Composable
 private fun SpeedRow() {
     val speed = playerSlice { it.playbackSpeed }
-    ChipsRow(Icons.Default.Speed, "Playback speed") {
+    ChipsRow(Icons.Rounded.Speed, "Playback speed") {
         listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f).forEach { s ->
             FilterChip(kotlin.math.abs(speed - s) < 0.05f, { MusicRepository.setPlaybackSpeed(s) }, { Text("${s}x") })
         }
@@ -474,7 +482,7 @@ private fun DownloadSummary() {
         Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)).padding(18.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(Icons.Default.DownloadForOffline, null, Modifier.size(34.dp), tint = MaterialTheme.colorScheme.primary)
+        Icon(Icons.Rounded.DownloadForOffline, null, Modifier.size(34.dp), tint = MaterialTheme.colorScheme.primary)
         Column(Modifier.padding(start = 14.dp)) {
             Text("$count ${if (count == 1) "song" else "songs"} offline", fontSize = 17.sp, fontWeight = FontWeight.Bold)
             Text(fmtBytes(bytes), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -526,7 +534,7 @@ private fun DownloadRow(song: SongItem, all: List<SongItem>) {
         }
         DownloadButton(song)
         if (done) IconButton({ DownloadRepository.remove(song.id) }, Modifier.size(40.dp)) {
-            Icon(Icons.Default.DeleteOutline, "Delete download", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            Icon(Icons.Rounded.DeleteOutline, "Delete download", tint = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }
@@ -537,13 +545,13 @@ private fun downloadedIds(): Set<String> =
 @Composable
 private fun StorageRow() {
     val (count, bytes) = downloadTotals()
-    ActionRow(Icons.Default.Storage, "Downloaded music", "$count songs · ${fmtBytes(bytes)}") {}
+    ActionRow(Icons.Rounded.Storage, "Downloaded music", "$count songs · ${fmtBytes(bytes)}") {}
 }
 
 @Composable
 private fun ClearDownloadsRow() {
     var confirm by remember { mutableStateOf(false) }
-    ActionRow(Icons.Default.CleaningServices, "Clear downloads", "Delete every offline song", danger = true) { confirm = true }
+    ActionRow(Icons.Rounded.CleaningServices, "Clear downloads", "Delete every offline song", danger = true) { confirm = true }
     if (confirm) AlertDialog(
         onDismissRequest = { confirm = false },
         title = { Text("Delete all downloads?") },
@@ -554,38 +562,40 @@ private fun ClearDownloadsRow() {
 }
 
 @Composable
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 private fun PlayerDesignCard() {
-    val active = playerSlice { it.playerDesign }
+    val stored = playerSlice { it.playerDesign }
+    val active = if (stored == MusicPlayerDesign.STUDIO || stored == MusicPlayerDesign.IMMERSIVE) MusicPlayerDesign.OBSIDIAN else stored
     val haptics = rememberZkHaptics()
+    val options = MusicPlayerDesign.values().filter { it != MusicPlayerDesign.STUDIO && it != MusicPlayerDesign.IMMERSIVE }
     Column(Modifier.fillMaxWidth().padding(16.dp, 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("Player Design", fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-        Text("Switch between 4 full-screen player layouts", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        MusicPlayerDesign.values().forEach { design ->
-            val sel = design == active
-            Surface(
-                onClick = {
-                    haptics.tick()
-                    MusicRepository.setPlayerDesign(design)
-                },
-                shape = RoundedCornerShape(14.dp),
-                color = if (sel) MaterialTheme.colorScheme.primary.copy(alpha = 0.16f) else zkColors.bg.copy(alpha = 0.55f),
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
+        Text("Player style", fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+        val thumb = playerValue { it.currentSong?.thumbnail }
+        androidx.compose.foundation.lazy.LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            items(options.size) { i ->
+                val design = options[i]
+                Surface(
+                    onClick = {
+                        haptics.tick()
+                        MusicRepository.setPlayerDesign(design)
+                    },
+                    shape = RoundedCornerShape(20.dp),
+                    color = if (design == active) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
                 ) {
-                    Column(Modifier.weight(1f)) {
-                        Text(design.title, fontSize = 14.sp, fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium)
-                        Text(design.subtitle, fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                    if (sel) {
-                        Icon(Icons.Default.CheckCircle, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
+                    Column(Modifier.padding(10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                        val box = Modifier.size(88.dp)
+                        when (design) {
+                            MusicPlayerDesign.SLEEVE -> SleeveArt(thumb, design == active, box)
+                            MusicPlayerDesign.CASSETTE -> CassetteArt(thumb, design == active, box)
+                            MusicPlayerDesign.BLOOM -> BloomArt(thumb, design == active, box)
+                            else -> Art(thumb, box, RoundedCornerShape(if (design == MusicPlayerDesign.CANVAS) 4.dp else 18.dp))
+                        }
+                        Text(design.title, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp))
                     }
                 }
             }
         }
+        Text(active.subtitle, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 

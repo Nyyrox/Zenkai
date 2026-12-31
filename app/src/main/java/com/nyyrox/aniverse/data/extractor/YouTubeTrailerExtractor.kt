@@ -31,6 +31,14 @@ data class TrailerQualityVariant(
     val audioIsMuxed: Boolean = false
 )
 
+data class YouTubeSearchHit(
+    val videoId: String,
+    val title: String,
+    val channel: String,
+    val durationText: String? = null,
+    val thumbnailUrl: String
+)
+
 data class ExtractedTrailerStream(
     val videoId: String,
     val streamUrl: String,
@@ -39,6 +47,7 @@ data class ExtractedTrailerStream(
     val isAdaptiveVideoOnly: Boolean = false,
     val qualityLabel: String? = null,
     val hlsUrl: String? = null,
+    val mpdUrl: String? = null,
     val audioUrl: String? = null,
     val audioUserAgent: String? = null,
     val audioIsMuxed: Boolean = false,
@@ -216,14 +225,17 @@ object YouTubeTrailerExtractor {
             val iosDef = async { queryIosClient(videoId) }
             val androidDef = async { queryAndroidClient(videoId) }
             val vrDef = async { queryAndroidVrClient(videoId) }
+            val embDef = async { queryEmbeddedClient(videoId) }
             val itx = itxDef.await()
             val ios = iosDef.await()
             val android = androidDef.await()
             val vr = vrDef.await()
-            val legacy = mergeStreams(videoId, ios, vr ?: android)
+            val emb = embDef.await()
+            val legacy = mergeStreams(videoId, ios, vr ?: android ?: emb)
             when {
                 itx != null && legacy != null -> itx.copy(
                     hlsUrl = itx.hlsUrl ?: legacy.hlsUrl,
+                    mpdUrl = itx.mpdUrl ?: legacy.mpdUrl,
                     progressiveFallback = itx.progressiveFallback ?: legacy.progressiveFallback,
                     variants = (itx.variants + legacy.variants).distinctBy { v -> "${v.height}-${v.isHls}" }.sortedByDescending { v -> v.height },
                 )
@@ -370,6 +382,140 @@ object YouTubeTrailerExtractor {
         return executeInnertubePlayer(videoId, clientJson, IOS_UA, clientHeaderName = "5", clientHeaderVersion = "20.10.4")
     }
 
+    suspend fun searchYouTube(query: String, limit: Int = 6): List<YouTubeSearchHit> = withContext(Dispatchers.IO) {
+        val q = query.trim()
+        if (q.isBlank()) return@withContext emptyList()
+        return@withContext try {
+            val payload = JSONObject().apply {
+                put(
+                    "context",
+                    JSONObject().put(
+                        "client",
+                        JSONObject()
+                            .put("clientName", "WEB")
+                            .put("clientVersion", "2.20240726.00.00")
+                            .put("hl", "en")
+                            .put("gl", "US")
+                    )
+                )
+                put("query", q)
+            }
+            val req = Request.Builder()
+                .url("https://www.youtube.com/youtubei/v1/search?prettyPrint=false")
+                .post(payload.toString().toRequestBody(JSON_MEDIA_TYPE))
+                .addHeader("Content-Type", "application/json")
+                .addHeader("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36")
+                .build()
+            httpClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@use emptyList()
+                val raw = resp.body.string()
+                val out = mutableListOf<YouTubeSearchHit>()
+                val seen = HashSet<String>()
+                fun walk(node: Any?) {
+                    if (out.size >= limit) return
+                    when (node) {
+                        is JSONObject -> {
+                            val vr = node.optJSONObject("videoRenderer")
+                            val rr = node.optJSONObject("reelItemRenderer")
+                            val sl = node.optJSONObject("shortsLockupViewModel")
+                            when {
+                                vr != null -> {
+                                    val vid = vr.optString("videoId").trim()
+                                    if (vid.length in 6..32 && seen.add(vid)) {
+                                        val title = vr.optJSONObject("title")?.optJSONArray("runs")
+                                            ?.optJSONObject(0)?.optString("text").orEmpty()
+                                        val channel = vr.optJSONObject("ownerText")?.optJSONArray("runs")
+                                            ?.optJSONObject(0)?.optString("text").orEmpty()
+                                        val dur = vr.optJSONObject("lengthText")?.optString("simpleText")
+                                            ?.takeIf { it.isNotBlank() && it != "null" }
+                                        val thumb = "https://i.ytimg.com/vi/$vid/hqdefault.jpg"
+                                        if (title.isNotBlank()) {
+                                            out += YouTubeSearchHit(vid, title, channel, dur, thumb)
+                                        }
+                                    }
+                                }
+                                rr != null -> {
+                                    val vid = rr.optString("videoId").trim()
+                                    if (vid.length in 6..32 && seen.add(vid)) {
+                                        val title = rr.optJSONObject("headline")?.optString("simpleText")
+                                            ?.takeIf { it.isNotBlank() } ?: "YouTube Short"
+                                        val thumb = "https://i.ytimg.com/vi/$vid/hqdefault.jpg"
+                                        out += YouTubeSearchHit(vid, title, "Shorts", "Short", thumb)
+                                    }
+                                }
+                                sl != null -> {
+                                    val vid = sl.optJSONObject("onTap")
+                                        ?.optJSONObject("innertubeCommand")
+                                        ?.optJSONObject("reelWatchEndpoint")
+                                        ?.optString("videoId")?.trim().orEmpty()
+                                    if (vid.length in 6..32 && seen.add(vid)) {
+                                        val title = sl.optJSONObject("overlayMetadata")
+                                            ?.optJSONObject("primaryText")?.optString("content")
+                                            ?.takeIf { it.isNotBlank() } ?: "YouTube Short"
+                                        val thumb = "https://i.ytimg.com/vi/$vid/hqdefault.jpg"
+                                        out += YouTubeSearchHit(vid, title, "Shorts", "Short", thumb)
+                                    }
+                                }
+                                else -> {
+                                    val keys = node.keys()
+                                    while (keys.hasNext()) {
+                                        walk(node.opt(keys.next()))
+                                    }
+                                }
+                            }
+                        }
+                        is JSONArray -> {
+                            for (i in 0 until node.length()) walk(node.opt(i))
+                        }
+                    }
+                }
+                walk(JSONObject(raw))
+                out
+            }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    private fun queryEmbeddedClient(videoId: String): ExtractedTrailerStream? {
+        val embedUa = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
+        return try {
+            val payload = JSONObject().apply {
+                put(
+                    "context",
+                    JSONObject().apply {
+                        put(
+                            "client",
+                            JSONObject()
+                                .put("clientName", "TVHTML5_SIMPLY_EMBEDDED_PLAYER")
+                                .put("clientVersion", "2.0")
+                                .put("hl", "en")
+                                .put("gl", "US")
+                        )
+                        put("thirdParty", JSONObject().put("embedUrl", "https://www.youtube.com/embed/$videoId"))
+                    }
+                )
+                put("videoId", videoId)
+                put("contentCheckOk", true)
+                put("racyCheckOk", true)
+            }
+            val request = Request.Builder()
+                .url(INNERTUBE_PLAYER_URL)
+                .post(payload.toString().toRequestBody(JSON_MEDIA_TYPE))
+                .addHeader("Content-Type", "application/json")
+                .addHeader("User-Agent", embedUa)
+                .addHeader("X-YouTube-Client-Name", "85")
+                .addHeader("X-YouTube-Client-Version", "2.0")
+                .build()
+            httpClient.newCall(request).execute().use { resp ->
+                if (!resp.isSuccessful) return null
+                parseInnertubePlayerBody(videoId, resp.body.string(), embedUa)
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
     private fun queryAndroidVrClient(videoId: String): ExtractedTrailerStream? {
         val vrUa = "com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip"
         val clientJson = JSONObject().apply {
@@ -413,43 +559,53 @@ object YouTubeTrailerExtractor {
             httpClient.newCall(request).execute().use { resp ->
                 if (!resp.isSuccessful) return null
                 val body = resp.body.string()
-                if (body.isBlank()) return null
-
-                val root = JSONObject(body)
-                val status = root.optJSONObject("playabilityStatus")?.optString("status").orEmpty()
-                if (!status.equals("OK", ignoreCase = true)) return null
-
-                val streamingData = root.optJSONObject("streamingData") ?: return null
-                val hlsUrl = streamingData.optString("hlsManifestUrl").takeIf { it.startsWith("http") }
-                val adaptiveArray = streamingData.optJSONArray("adaptiveFormats")
-                val adaptiveVariants = parseAdaptiveFormats(adaptiveArray, userAgent)
-                val progressiveVariants = parseProgressiveFormats(streamingData.optJSONArray("formats"), userAgent)
-                val directAudioUrl = findBestAdaptiveAudioUrl(adaptiveArray)
-
-                val combinedByHeight = linkedMapOf<Int, TrailerQualityVariant>()
-                adaptiveVariants.forEach { combinedByHeight[it.height] = it }
-                progressiveVariants.forEach { combinedByHeight.putIfAbsent(it.height, it) }
-                val variants = combinedByHeight.values.sortedByDescending { it.height }
-
-                val primaryVariant = variants.firstOrNull()
-                val primaryUrl = primaryVariant?.streamUrl ?: hlsUrl ?: directAudioUrl ?: return null
-                val primaryLabel = primaryVariant?.label ?: if (hlsUrl != null) "Auto (HLS)" else if (directAudioUrl != null) "Audio" else null
-                val progFallback = progressiveVariants.firstOrNull()
-                ExtractedTrailerStream(
-                    videoId = videoId,
-                    streamUrl = primaryUrl,
-                    userAgent = userAgent,
-                    isHls = primaryVariant == null && hlsUrl != null,
-                    isAdaptiveVideoOnly = primaryVariant?.isAdaptiveVideoOnly == true,
-                    qualityLabel = primaryLabel,
-                    hlsUrl = hlsUrl,
-                    audioUrl = primaryVariant?.audioUrl ?: directAudioUrl,
-                    audioUserAgent = primaryVariant?.audioUserAgent ?: if (directAudioUrl != null) userAgent else null,
-                    audioIsMuxed = primaryVariant?.audioIsMuxed == true,
-                    progressiveFallback = progFallback,
-                    variants = variants
-                )
+                parseInnertubePlayerBody(videoId, body, userAgent)
             }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun parseInnertubePlayerBody(videoId: String, body: String, userAgent: String): ExtractedTrailerStream? {
+        return try {
+            if (body.isBlank()) return null
+
+            val root = JSONObject(body)
+            val status = root.optJSONObject("playabilityStatus")?.optString("status").orEmpty()
+            if (!status.equals("OK", ignoreCase = true)) return null
+
+            val streamingData = root.optJSONObject("streamingData") ?: return null
+            val hlsUrl = streamingData.optString("hlsManifestUrl").takeIf { it.startsWith("http") }
+            val mpdUrl = streamingData.optString("dashManifestUrl").takeIf { it.startsWith("http") }
+            val adaptiveArray = streamingData.optJSONArray("adaptiveFormats")
+            val adaptiveVariants = parseAdaptiveFormats(adaptiveArray, userAgent)
+            val progressiveVariants = parseProgressiveFormats(streamingData.optJSONArray("formats"), userAgent)
+            val directAudioUrl = findBestAdaptiveAudioUrl(adaptiveArray)
+
+            val combinedByHeight = linkedMapOf<Int, TrailerQualityVariant>()
+            adaptiveVariants.forEach { combinedByHeight[it.height] = it }
+            progressiveVariants.forEach { combinedByHeight.putIfAbsent(it.height, it) }
+            val variants = combinedByHeight.values.sortedByDescending { it.height }
+
+            val primaryVariant = variants.firstOrNull()
+            val primaryUrl = primaryVariant?.streamUrl ?: hlsUrl ?: mpdUrl ?: directAudioUrl ?: return null
+            val primaryLabel = primaryVariant?.label ?: if (hlsUrl != null) "Auto (HLS)" else if (mpdUrl != null) "Auto (MPD)" else if (directAudioUrl != null) "Audio" else null
+            val progFallback = progressiveVariants.firstOrNull()
+            ExtractedTrailerStream(
+                videoId = videoId,
+                streamUrl = primaryUrl,
+                userAgent = userAgent,
+                isHls = primaryVariant == null && hlsUrl != null,
+                isAdaptiveVideoOnly = primaryVariant?.isAdaptiveVideoOnly == true,
+                qualityLabel = primaryLabel,
+                hlsUrl = hlsUrl,
+                mpdUrl = mpdUrl,
+                audioUrl = primaryVariant?.audioUrl ?: directAudioUrl,
+                audioUserAgent = primaryVariant?.audioUserAgent ?: if (directAudioUrl != null) userAgent else null,
+                audioIsMuxed = primaryVariant?.audioIsMuxed == true,
+                progressiveFallback = progFallback,
+                variants = variants
+            )
         } catch (_: Exception) {
             null
         }

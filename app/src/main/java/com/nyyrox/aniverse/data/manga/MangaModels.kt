@@ -13,6 +13,7 @@ enum class MangaSource(
     COMICK("comick", "ComicK", "https://comick.art", "Manhwa & Manga"),
     MANHUA("manhua", "Manhua", "https://comick.art", "Cultivation & Action"),
     ASURA("asura", "Asura Scans", "https://asuracomic.net", "Action / Regression"),
+    MANGAFIRE("mangafire", "MangaFire", "https://mangafire.to", "Multi-Language"),
     MANGADEX("mangadex", "MangaDex", "https://mangadex.org", "Multilingual");
 
     companion object {
@@ -21,6 +22,7 @@ enum class MangaSource(
             if (id.equals("wc", ignoreCase = true) || id.equals("weeb", ignoreCase = true) || id.equals("webtoon", ignoreCase = true)) return WEEBCENTRAL
             if (id.equals("ds", ignoreCase = true) || id.equals("demonic", ignoreCase = true) || id.equals("demonicscans", ignoreCase = true)) return DEMONIC_SCANS
             if (id.equals("mh", ignoreCase = true)) return MANHUA
+            if (id.equals("mf", ignoreCase = true) || id.equals("mangafire", ignoreCase = true)) return MANGAFIRE
             return entries.find { it.id.equals(id, ignoreCase = true) } ?: WEEBCENTRAL
         }
     }

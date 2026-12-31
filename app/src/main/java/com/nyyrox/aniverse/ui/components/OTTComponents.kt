@@ -1105,6 +1105,10 @@ fun OttPosterCard(
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
+    val corner by androidx.compose.animation.core.animateDpAsState(
+        if (isPressed) 14.dp else 25.dp,
+        androidx.compose.animation.core.spring(dampingRatio = 0.55f, stiffness = 400f), label = "cardCorner"
+    )
     var cardBounds by remember { mutableStateOf<Rect?>(null) }
     val coordinator = LocalSharedPosterCoordinator.current
     val isSharedActive = coordinator?.activeAnimeId == anime.id && coordinator.isTransitioning
@@ -1140,7 +1144,7 @@ fun OttPosterCard(
                 .onGloballyPositioned { coords ->
                     cardBounds = coords.boundsInWindow()
                 }
-                .clip(RoundedCornerShape(25.dp))
+                .clip(RoundedCornerShape(corner))
                 .background(Color(0xFF121214))
         ) {
             AsyncImage(
@@ -1537,6 +1541,7 @@ fun OttUnifiedContinueWatchingRow(
                                     url.contains("asura") -> "https://asuracomic.net/"
                                     url.contains("comick") || url.contains("meo") -> "https://comick.art/"
                                     url.contains("mangadex") -> "https://mangadex.org/"
+                                    url.contains("mfcdn") || url.contains("mangafire") -> "https://mangafire.to/"
                                     url.contains("weebcentral") || url.contains("compsci88") -> "https://weebcentral.com/"
                                     else -> null
                                 }
@@ -1549,6 +1554,7 @@ fun OttUnifiedContinueWatchingRow(
                                                 ref.contains("asura") -> "https://asuracomic.net"
                                                 ref.contains("comick") -> "https://comick.art"
                                                 ref.contains("mangadex") -> "https://mangadex.org"
+                                                ref.contains("mangafire") -> "https://mangafire.to"
                                                 else -> "https://weebcentral.com"
                                             }
                                             httpHeaders(

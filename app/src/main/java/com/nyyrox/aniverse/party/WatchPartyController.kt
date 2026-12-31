@@ -549,6 +549,7 @@ class WatchPartyController private constructor(
                 return s
             }
             return when {
+                s.contains("flixcloud-2") || s.contains("flixcloud2") || s.contains("flixcloud 2") -> "flixcloud-2"
                 s.contains("flixcloud") || s.contains("reanime") || s == "hd-1" -> "flixcloud"
                 s.contains("vidstream") || s == "hd-3" -> "vidstream"
                 s.contains("megaplay") || s.contains("anikoto") || s == "hd-2" -> "megaplay"

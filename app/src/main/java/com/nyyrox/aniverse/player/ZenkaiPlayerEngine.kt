@@ -197,16 +197,16 @@ object ZenkaiPlayerEngine {
 
     val sharedOkHttpClient: OkHttpClient by lazy {
         val dispatcher = Dispatcher().apply {
-            maxRequests = 64
-            maxRequestsPerHost = 12
+            maxRequests = 96
+            maxRequestsPerHost = 24
         }
         val builder = OkHttpClient.Builder()
             .dispatcher(dispatcher)
             .dns(dohDns)
             .cookieJar(com.lagradost.nicehttp.SharedPluginCookieJar)
-            .connectionPool(ConnectionPool(16, 2, TimeUnit.MINUTES))
-            .connectTimeout(12, TimeUnit.SECONDS)
-            .readTimeout(25, TimeUnit.SECONDS)
+            .connectionPool(ConnectionPool(32, 3, TimeUnit.MINUTES))
+            .connectTimeout(10, TimeUnit.SECONDS)
+            .readTimeout(20, TimeUnit.SECONDS)
             .followRedirects(true)
             .followSslRedirects(true)
             .retryOnConnectionFailure(true)

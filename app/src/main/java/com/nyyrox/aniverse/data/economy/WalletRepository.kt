@@ -261,6 +261,96 @@ object WalletRepository {
         }
     }
 
+    suspend fun buyCoinEffect(
+        context: Context,
+        token: String,
+        userId: String,
+        effectId: String,
+        coinPrice: Int
+    ): Result<Int> = withContext(Dispatchers.IO) {
+        if (SB_URL.isBlank() || SB_ANON.isBlank() || token.isBlank() || userId.isBlank()) {
+            return@withContext Result.failure(IllegalStateException("Sign in to buy shaders"))
+        }
+        try {
+            val payload = JSONObject()
+                .put("p_effect", effectId)
+                .toString()
+                .toRequestBody("application/json".toMediaTypeOrNull())
+            val req = Request.Builder()
+                .url("$SB_URL/rest/v1/rpc/buy_effect")
+                .header("apikey", SB_ANON)
+                .header("Authorization", "Bearer $token")
+                .post(payload)
+                .build()
+            http.newCall(req).execute().use { resp ->
+                val raw = resp.body?.string() ?: "{}"
+                if (resp.isSuccessful) {
+                    val root = JSONObject(raw)
+                    val bal = root.optInt("balance", (getCachedBalance(context) - coinPrice).coerceAtLeast(0))
+                    saveCachedBalance(context, bal)
+                    cachedSummary = cachedSummary?.copy(balance = bal)
+                    markOwnedEffectLocal(context, effectId)
+                    return@withContext Result.success(bal)
+                }
+                if (resp.code == 404) {
+                    val fallback = purchaseCosmetic(context, token, userId, effectId)
+                    return@withContext fallback.map {
+                        markOwnedEffectLocal(context, effectId)
+                        it.balance
+                    }
+                }
+                val msg = runCatching { JSONObject(raw).optString("message") }.getOrNull()?.ifBlank { null }
+                Result.failure(IllegalStateException(msg ?: "Purchase failed (${resp.code})"))
+            }
+        } catch (t: Throwable) {
+            Result.failure(t)
+        }
+    }
+
+    suspend fun fetchOwnedEffects(context: Context, token: String, userId: String): Set<String> = withContext(Dispatchers.IO) {
+        val local = getCachedOwnedEffects(context)
+        if (SB_URL.isBlank() || SB_ANON.isBlank() || token.isBlank() || userId.isBlank()) return@withContext local
+        try {
+            val req = Request.Builder()
+                .url("$SB_URL/rest/v1/user_effects?select=effect_id&user_id=eq.${java.net.URLEncoder.encode(userId, "UTF-8")}")
+                .header("apikey", SB_ANON)
+                .header("Authorization", "Bearer $token")
+                .header("Accept", "application/json")
+                .build()
+            http.newCall(req).execute().use { resp ->
+                val raw = resp.body?.string() ?: "[]"
+                if (!resp.isSuccessful || !raw.startsWith("[")) return@withContext local
+                val arr = org.json.JSONArray(raw)
+                val remote = mutableSetOf<String>()
+                for (i in 0 until arr.length()) {
+                    val eid = arr.getJSONObject(i).optString("effect_id")
+                    if (eid.isNotBlank()) remote.add(eid)
+                }
+                val merged = local + remote
+                context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                    .edit()
+                    .putStringSet("owned_coin_effects", merged)
+                    .apply()
+                merged
+            }
+        } catch (_: Throwable) {
+            local
+        }
+    }
+
+    fun getCachedOwnedEffects(context: Context): Set<String> =
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getStringSet("owned_coin_effects", emptySet())
+            ?.toSet() ?: emptySet()
+
+    private fun markOwnedEffectLocal(context: Context, effectId: String) {
+        val next = getCachedOwnedEffects(context) + effectId
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putStringSet("owned_coin_effects", next)
+            .apply()
+    }
+
     suspend fun redeemCode(
         context: Context,
         token: String,

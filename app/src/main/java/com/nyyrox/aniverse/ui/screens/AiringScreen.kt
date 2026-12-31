@@ -408,21 +408,19 @@ private fun AiringContent(
             itemsIndexed(days) { index, day ->
                 val isSelected = index == selectedDayIndex
                 val pillBg by animateColorAsState(
-                    if (isSelected) p.accentA else if (p.dark) Color(0x16FFFFFF) else Color(0x0C000000),
+                    if (isSelected) Color.White else if (p.dark) Color(0xFF141416) else Color(0x0C000000),
                     label = "pill_bg"
                 )
-                val pillBorder = if (isSelected) Color.Transparent else if (p.dark) Color(0x1AFFFFFF) else Color(0x12000000)
-                val textPrimary = if (isSelected) p.onAccent else p.text
-                val textSecondary = if (isSelected) p.onAccent.copy(alpha = 0.75f) else p.textMuted
+                val textPrimary = if (isSelected) Color.Black else p.text
+                val textSecondary = if (isSelected) Color.Black.copy(alpha = 0.7f) else p.textMuted
 
                 Box(
                     modifier = Modifier
                         .width(66.dp)
                         .height(72.dp)
-                        .clip(RoundedCornerShape(14.dp))
+                        .clip(RoundedCornerShape(18.dp))
                         .background(pillBg)
-                        .border(1.dp, pillBorder, RoundedCornerShape(14.dp))
-                        .zenkaiFocus(shape = RoundedCornerShape(14.dp))
+                        .zenkaiFocus(shape = RoundedCornerShape(18.dp))
                         .mochyPress { selectedDayIndex = index }
                         .padding(vertical = 8.dp, horizontal = 6.dp),
                     contentAlignment = Alignment.Center
@@ -435,15 +433,15 @@ private fun AiringContent(
                         if (day.isToday) {
                             Box(
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(4.dp))
-                                    .background(if (isSelected) p.onAccent.copy(alpha = 0.2f) else Color(0xFFDC143C))
-                                    .padding(horizontal = 5.dp, vertical = 1.dp)
+                                    .clip(CircleShape)
+                                    .background(if (isSelected) Color.Black.copy(alpha = 0.14f) else Color.White)
+                                    .padding(horizontal = 6.dp, vertical = 1.dp)
                             ) {
                                 Text(
                                     text = "TODAY",
                                     fontSize = 8.5.sp,
                                     fontWeight = FontWeight.Black,
-                                    color = if (isSelected) p.onAccent else Color.White
+                                    color = if (isSelected) Color.Black else Color.Black
                                 )
                             }
                         } else {
@@ -602,18 +600,13 @@ private fun AiringCard(
         }
     }
 
-    val cardShape = RoundedCornerShape(14.dp)
+    val cardShape = RoundedCornerShape(20.dp)
 
     Box(
         modifier = Modifier
             .fillMaxWidth()
             .clip(cardShape)
-            .background(if (p.dark) Color(0xFF141418) else Color(0xFFF7F5F6))
-            .border(
-                width = 1.dp,
-                color = if (isAiringNow) Color(0x55DC143C) else if (p.dark) Color(0x1AFFFFFF) else Color(0x12000000),
-                shape = cardShape
-            )
+            .background(if (isAiringNow) Color(0xFF1C1C1F) else if (p.dark) Color(0xFF141416) else Color(0xFFF7F5F6))
             .zenkaiFocus(shape = cardShape)
             .mochyPress(onClick = onClick)
             .padding(12.dp)

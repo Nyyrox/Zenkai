@@ -125,6 +125,29 @@ data class AiImageResult(
     val source: String? = null
 )
 
+data class AiVideoResult(
+    val videoId: String,
+    val title: String,
+    val thumbnailUrl: String,
+    val streamUrl: String? = null,
+    val isHls: Boolean = false,
+    val userAgent: String? = null,
+    val duration: String? = null,
+    val source: String = "YouTube"
+)
+
+data class AiVsComparisonData(
+    val nameA: String,
+    val imageA: String?,
+    val nameB: String,
+    val imageB: String?,
+    val winProbA: Int,
+    val winnerName: String,
+    val statsA: Map<String, Int>,
+    val statsB: Map<String, Int>,
+    val summary: String = ""
+)
+
 data class AiCastMember(
     val name: String,
     val role: String? = null,
@@ -137,7 +160,9 @@ data class AiChatMessage(
     val content: String,
     val animeCards: List<AiAnimeCard> = emptyList(),
     val images: List<AiImageResult> = emptyList(),
+    val videos: List<AiVideoResult> = emptyList(),
     val cast: List<AiCastMember> = emptyList(),
+    val vsComparison: AiVsComparisonData? = null,
     val provider: String? = null,
     val ts: Long = System.currentTimeMillis()
 )
@@ -150,6 +175,8 @@ data class AiChatResponse(
     val dailyLimit: Int,
     val animeCards: List<AiAnimeCard>,
     val images: List<AiImageResult> = emptyList(),
+    val videos: List<AiVideoResult> = emptyList(),
+    val vsComparison: AiVsComparisonData? = null,
     val cast: List<AiCastMember> = emptyList()
 )
 
@@ -164,19 +191,164 @@ object ZenkaAiRepository {
         .readTimeout(12, TimeUnit.SECONDS)
         .build()
 
-    /** On-device image extractor: pulls episode stills (TMDB) or official artwork (Jikan/TMDB) when worker didn't attach images. */
-    private suspend fun extractImagesOnDevice(
+    /** Downloads candidate web/API images to app cache, verifies HTTP 200 + image bytes, and returns local file:// URIs. */
+    private suspend fun downloadAndVerifyImages(
+        ctx: Context,
+        candidates: List<AiImageResult>
+    ): List<AiImageResult> = withContext(Dispatchers.IO) {
+        if (candidates.isEmpty()) return@withContext emptyList()
+        val dir = java.io.File(ctx.cacheDir, "zenkai_ai_imgs").apply { mkdirs() }
+        val out = mutableListOf<AiImageResult>()
+        for (item in candidates.take(6)) {
+            if (item.url.startsWith("file://") || item.url.startsWith("data:")) {
+                out += item
+                continue
+            }
+            val tryUrls = buildList {
+                val httpsUrl = item.url.replaceFirst("http://", "https://")
+                if (httpsUrl.contains("i.pinimg.com/originals/", ignoreCase = true)) {
+                    add(httpsUrl.replace("/originals/", "/736x/", ignoreCase = true))
+                }
+                add(httpsUrl)
+            }.distinct()
+            val savedUri = tryUrls.firstNotNullOfOrNull { candidateUrl ->
+                runCatching {
+                    val req = Request.Builder()
+                        .url(candidateUrl)
+                        .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36")
+                        .get()
+                        .build()
+                    publicHttp.newCall(req).execute().use { resp ->
+                        if (!resp.isSuccessful) return@use null
+                        val ct = (resp.header("Content-Type") ?: "").lowercase()
+                        if (ct.isNotBlank() && !ct.startsWith("image/")) return@use null
+                        val bytes = resp.body?.bytes() ?: return@use null
+                        if (bytes.size < 1024) return@use null
+                        val ext = when {
+                            ct.contains("png") -> "png"
+                            ct.contains("webp") -> "webp"
+                            else -> "jpg"
+                        }
+                        val file = java.io.File(dir, "img_${candidateUrl.hashCode().toUInt()}.$ext")
+                        file.writeBytes(bytes)
+                        "file://${file.absolutePath}"
+                    }
+                }.getOrNull()
+            }
+            if (savedUri != null) {
+                out += item.copy(url = savedUri)
+            }
+        }
+        out
+    }
+
+    private val seenPinterestByTopic = mutableMapOf<String, MutableSet<String>>()
+    private val topicBatchCount = mutableMapOf<String, Int>()
+
+    private fun inferConversationSubject(
         prompt: String,
-        cards: List<AiAnimeCard>
+        cards: List<AiAnimeCard>,
+        history: List<AiChatMessage>
+    ): String {
+        val stripStopWords = { s: String ->
+            s.replace(
+                Regex("\\b(tell me|about|who's|whos|who is|what's|whats|what is|show me|give me|send me|send|search for|search|find|suggest|some|more|the|images?|pics?|pictures?|photos?|artwork|wallpapers?|gallery|pinterest|google|youtube|yt|instagram|insta|reels?|edits?|amv|twixtor|velocity|pg|4k|hd|videos?|clips?|trailers?|scenes?|og|him|her|his|their|them|this|that|it|its|he|she|they|show|anime|series|movie|character|of|for|please|pls|cast|info|explain|okay|ok|any|me)\\b", RegexOption.IGNORE_CASE),
+                ""
+            ).replace(Regex("[?.,!]+"), " ").replace(Regex("\\s+"), " ").trim()
+        }
+        val isPronounFollowUp = Regex("\\b(him|her|his|their|them|it|its|he|she|they|more|another)\\b", RegexOption.IGNORE_CASE).containsMatchIn(prompt)
+        if (isPronounFollowUp) {
+            for (msg in history.asReversed().take(6)) {
+                if (msg.role == "assistant") {
+                    msg.animeCards.firstOrNull()?.title?.takeIf { it.isNotBlank() }?.let { return it }
+                    msg.images.firstOrNull()?.caption?.substringBefore("·")?.trim()?.takeIf { it.length >= 2 }?.let { return it }
+                    val bold = Regex("\\*\\*([A-Z][A-Za-z0-9:.'&\\- ]{2,36})\\*\\*").find(msg.content)?.groupValues?.getOrNull(1)?.trim()
+                    if (!bold.isNullOrBlank()) return bold
+                    val skip = setOf("That", "Here", "Which", "What", "Yes", "Yeah", "Sure", "Okay", "Pinterest", "Google", "YouTube", "Produced", "My", "The", "This", "When", "Even", "Wait", "Actually")
+                    val cap = Regex("\\b([A-Z][a-z]{2,}(?:\\s+[A-Z][a-z]{2,})*)\\b").findAll(msg.content)
+                        .map { it.groupValues[1].trim() }
+                        .firstOrNull { cand -> cand.length >= 3 && cand.split(" ").first() !in skip }
+                    if (!cap.isNullOrBlank()) return cap
+                }
+            }
+        }
+        val promptTopic = stripStopWords(prompt)
+        if (promptTopic.length >= 2) return promptTopic
+        cards.firstOrNull()?.title?.takeIf { it.isNotBlank() }?.let { return it }
+        for (msg in history.asReversed().take(8)) {
+            msg.animeCards.firstOrNull()?.title?.takeIf { it.isNotBlank() }?.let { return it }
+            msg.images.firstOrNull()?.caption?.substringBefore("·")?.trim()?.takeIf { it.length >= 2 }?.let { return it }
+            if (msg.role == "user") {
+                val t = stripStopWords(msg.content)
+                if (t.length >= 2) return t
+            }
+        }
+        for (msg in history.asReversed().take(6)) {
+            val cap = Regex("\\b([A-Z][a-z]{2,}(?:\\s+[A-Z][a-z]{2,})?)\\b").find(msg.content)?.groupValues?.getOrNull(1)
+            if (!cap.isNullOrBlank() && cap !in setOf("Here", "Which", "What", "Yes", "Yeah", "Sure", "Okay", "Pinterest", "Google", "YouTube", "Produced")) {
+                return cap
+            }
+        }
+        return ""
+    }
+
+    private val AI_LABEL_STOPWORDS = setOf(
+        "role", "the vibe", "vibe", "protagonist", "overview", "summary", "verdict", "bottom line",
+        "stats", "powers", "abilities", "personality", "appearance", "backstory", "note", "bonus",
+        "tip", "why", "watch order", "genres", "rating", "cast", "synopsis", "key traits", "fun fact"
+    )
+
+    fun refineQueryFromAiReply(
+        prompt: String,
+        reply: String,
+        cards: List<AiAnimeCard>,
+        history: List<AiChatMessage>
+    ): String {
+        val base = inferConversationSubject(prompt, cards, history)
+        val quoted = Regex("\"([A-Za-z0-9:.'&\\- ]{4,48})\"").findAll(reply)
+            .map { it.groupValues[1].trim() }
+            .firstOrNull { !it.contains("image", true) && it.lowercase() !in AI_LABEL_STOPWORDS && !it.contains("mastermind", true) }
+        val boldEntity = Regex("\\*\\*([A-Z][A-Za-z0-9:.'&\\- ]{2,36})\\*\\*").findAll(reply)
+            .map { it.groupValues[1].trim().trimEnd(':') }
+            .firstOrNull { it.lowercase() !in AI_LABEL_STOPWORDS && !it.endsWith(":") }
+        val cardTitle = cards.firstOrNull()?.title?.takeIf { it.isNotBlank() }
+        return when {
+            base.length >= 2 && !cardTitle.isNullOrBlank() && !base.contains(cardTitle, true) -> "$cardTitle $base".trim()
+            base.length >= 2 -> base
+            !boldEntity.isNullOrBlank() && !cardTitle.isNullOrBlank() && !boldEntity.equals(cardTitle, true) -> "$boldEntity $cardTitle"
+            !cardTitle.isNullOrBlank() -> cardTitle
+            !boldEntity.isNullOrBlank() -> boldEntity
+            !quoted.isNullOrBlank() -> quoted
+            else -> ""
+        }
+    }
+
+    /**
+     * On-device image extractor: pulls Pinterest artwork first, AniList character portraits,
+     * and MyAnimeList pictures using the AI-refined subject/query.
+     */
+    private suspend fun extractImagesOnDevice(
+        ctx: Context,
+        prompt: String,
+        reply: String,
+        cards: List<AiAnimeCard>,
+        history: List<AiChatMessage> = emptyList()
     ): List<AiImageResult> = withContext(Dispatchers.IO) {
         val wantsImages = Regex(
-            "\\b(image|images|pic|pics|picture|pictures|photo|photos|artwork|wallpaper|still|stills|ep|episode)\\b",
+            "\\b(image|images|pic|pics|picture|pictures|photo|photos|artwork|wallpaper|still|stills|ep|episode|gallery|pinterest|more|another|next)\\b",
             RegexOption.IGNORE_CASE
         ).containsMatchIn(prompt)
-        val topCard = cards.firstOrNull()
-        if (!wantsImages && topCard == null) return@withContext emptyList()
+        val isInfoRequest = Regex(
+            "\\b(tell me|about|who's|whos|who is|what's|whats|what is|explain|character|anime|movie|series|show)\\b",
+            RegexOption.IGNORE_CASE
+        ).containsMatchIn(prompt)
+        if (!wantsImages && !isInfoRequest) return@withContext emptyList()
 
         val out = mutableListOf<AiImageResult>()
+        val topCard = cards.firstOrNull() ?: history.asReversed().firstNotNullOfOrNull { it.animeCards.firstOrNull() }
+        val subjectQuery = refineQueryFromAiReply(prompt, reply, cards, history)
+
+        // 1. TMDB Episode Still if episode number is mentioned
         val epMatch = Regex("\\b(?:ep(?:isode)?\\.?\\s*#?\\s*|#\\s*)(\\d{1,4})\\b", RegexOption.IGNORE_CASE).find(prompt)
         val epNum = epMatch?.groupValues?.getOrNull(1)?.toIntOrNull()
         if (epNum != null && epNum > 0 && topCard != null) {
@@ -197,25 +369,366 @@ object ZenkaAiRepository {
             }
         }
 
-        val malId = topCard?.malId
-        if (malId != null && malId > 0 && out.size < 3) {
+        // 2. AniList Character Images (ONLY when anime/manga context AND returned name actually matches query)
+        val isAnimeContext = cards.isNotEmpty() || Regex(
+            "\\b(anime|manga|anilist|myanimelist|episode|chapter|shonen|seinen|isekai|ninja|shinobi|pirate|sorcerer|slime|hokage|bankai)\\b",
+            RegexOption.IGNORE_CASE
+        ).containsMatchIn("$prompt $reply")
+
+        var matchedMediaTitle: String? = null
+        var matchedMalId: Int? = null
+        if (isAnimeContext && subjectQuery.length >= 2) {
             runCatching {
-                val req = Request.Builder().url("https://api.jikan.moe/v4/anime/$malId/pictures").get().build()
+                val gql = """
+                    query (${'$'}search: String) {
+                      Character(search: ${'$'}search) {
+                        name { full }
+                        image { large medium }
+                        media(sort: POPULARITY_DESC, page: 1, perPage: 1) {
+                          nodes { id idMal title { english romaji } }
+                        }
+                      }
+                    }
+                """.trimIndent()
+                val body = JSONObject().put("query", gql).put("variables", JSONObject().put("search", subjectQuery)).toString()
+                    .toRequestBody("application/json".toMediaTypeOrNull())
+                val req = Request.Builder().url("https://graphql.anilist.co").post(body).build()
                 publicHttp.newCall(req).execute().use { resp ->
                     if (resp.isSuccessful) {
-                        val arr = JSONObject(resp.body?.string() ?: "{}").optJSONArray("data") ?: JSONArray()
-                        for (i in 0 until minOf(arr.length(), 2)) {
-                            val jpg = arr.optJSONObject(i)?.optJSONObject("jpg") ?: continue
-                            val u = jpg.optString("large_image_url").takeIf { it.startsWith("http") }
-                                ?: jpg.optString("image_url").takeIf { it.startsWith("http") }
-                                ?: continue
-                            out += AiImageResult(u, "${topCard.title} · Official Art", "MyAnimeList")
+                        val ch = JSONObject(resp.body?.string() ?: "{}")
+                            .optJSONObject("data")?.optJSONObject("Character")
+                        if (ch != null) {
+                            val chName = ch.optJSONObject("name")?.optString("full").orEmpty()
+                            val imgUrl = ch.optJSONObject("image")?.optString("large")?.takeIf { it.startsWith("http") }
+                                ?: ch.optJSONObject("image")?.optString("medium")?.takeIf { it.startsWith("http") }
+                            val mediaNode = ch.optJSONObject("media")?.optJSONArray("nodes")?.optJSONObject(0)
+                            val mediaTitle = mediaNode?.optJSONObject("title")?.let { t ->
+                                t.optString("english").takeIf { it.isNotBlank() && it != "null" }
+                                    ?: t.optString("romaji").takeIf { it.isNotBlank() && it != "null" }
+                            }
+                            if (!mediaTitle.isNullOrBlank()) matchedMediaTitle = mediaTitle
+                            mediaNode?.optInt("idMal")?.takeIf { it > 0 }?.let { matchedMalId = it }
+                            val nameMatchesQuery = chName.contains(subjectQuery, ignoreCase = true) ||
+                                subjectQuery.split(" ").any { w -> w.length >= 3 && chName.contains(w, ignoreCase = true) }
+                            if (imgUrl != null && nameMatchesQuery && (reply.contains(chName.split(" ").first(), ignoreCase = true) || prompt.contains(subjectQuery, ignoreCase = true) || wantsImages)) {
+                                out += AiImageResult(
+                                    url = imgUrl,
+                                    caption = listOfNotNull(chName.takeIf { it.isNotBlank() }, mediaTitle).joinToString(" · "),
+                                    source = "AniList"
+                                )
+                            }
                         }
                     }
                 }
             }
         }
-        out.distinctBy { it.url }.take(4)
+
+        val isMoreRequest = Regex("\\b(more|another|next|other)\\b", RegexOption.IGNORE_CASE).containsMatchIn(prompt)
+        val replyEntities = if (!isAnimeContext) {
+            Regex("\\b([A-Z][a-z]{2,}(?:\\s+[A-Z][a-z]{2,}){1,2})\\b").findAll(reply)
+                .map { it.groupValues[1].trim() }
+                .filter { it !in setOf("Ah", "The", "This", "That", "Here", "Plus") }
+                .distinct()
+                .take(2)
+                .joinToString(" ")
+        } else ""
+        val pinterestQuery = listOfNotNull(
+            subjectQuery.takeIf { it.length >= 2 },
+            replyEntities.takeIf { it.isNotBlank() && !subjectQuery.contains(it, true) },
+            matchedMediaTitle?.takeIf { isAnimeContext && it.isNotBlank() && !subjectQuery.contains(it, true) }
+        ).joinToString(" ").trim()
+        if (pinterestQuery.length >= 2) {
+            val topicKey = pinterestQuery.lowercase()
+            val batch = if (isMoreRequest) (topicBatchCount[topicKey] ?: 0) + 1 else (topicBatchCount[topicKey] ?: 0)
+            topicBatchCount[topicKey] = batch
+            val seenSet = seenPinterestByTopic.getOrPut(topicKey) { mutableSetOf() }
+            val pinResults = runCatching {
+                ZenkaiWebExtractors.searchPinterestImages(ctx, pinterestQuery, batch, seenSet)
+            }.getOrDefault(emptyList())
+            pinResults.forEach { seenSet.add(it.url) }
+            if (isMoreRequest && pinResults.isNotEmpty()) {
+                return@withContext pinResults.distinctBy { it.url }.take(6)
+            }
+            if (pinResults.isNotEmpty()) {
+                out.addAll(0, pinResults.take(5))
+            }
+        }
+
+        // 4. AniList / MyAnimeList official artwork fallback (anime/manga only)
+        val malId = topCard?.malId ?: matchedMalId
+        if (isAnimeContext && malId != null && malId > 0 && out.size < 6) {
+            runCatching {
+                val req = Request.Builder().url("https://api.jikan.moe/v4/anime/$malId/pictures").get().build()
+                publicHttp.newCall(req).execute().use { resp ->
+                    if (resp.isSuccessful) {
+                        val arr = JSONObject(resp.body?.string() ?: "{}").optJSONArray("data") ?: JSONArray()
+                        for (i in 0 until minOf(arr.length(), 3)) {
+                            val jpg = arr.optJSONObject(i)?.optJSONObject("jpg") ?: continue
+                            val u = jpg.optString("large_image_url").takeIf { it.startsWith("http") }
+                                ?: jpg.optString("image_url").takeIf { it.startsWith("http") }
+                                ?: continue
+                            out += AiImageResult(u, "${topCard?.title ?: matchedMediaTitle ?: subjectQuery} · Official Art", "MyAnimeList")
+                        }
+                    }
+                }
+            }
+        }
+        out.distinctBy { it.url }.take(6)
+    }
+
+    private fun detectVsPair(prompt: String): Pair<String, String>? {
+        val clean = prompt
+            .replace(Regex("\\b(who would win|who wins|compare|between|fight|battle|matchup)\\b", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("[?.,!]+"), " ")
+            .trim()
+        val m = Regex("""^(.{2,30}?)\s+(?:vs\.?|versus|and|or)\s+(.{2,30})$""", RegexOption.IGNORE_CASE).find(clean)
+            ?: return null
+        val a = m.groupValues[1].trim()
+        val b = m.groupValues[2].trim()
+        return if (a.length >= 2 && b.length >= 2) a to b else null
+    }
+
+    private suspend fun buildVsComparison(
+        ctx: Context,
+        token: String,
+        nameA: String,
+        nameB: String
+    ): AiVsComparisonData? = withContext(Dispatchers.IO) {
+        runCatching {
+            val repo = com.nyyrox.aniverse.data.character.CharacterIntelligenceRepository
+            repo.init(ctx)
+            val sA = repo.searchCharacters(query = nameA, perPage = 1).firstOrNull() ?: return@runCatching null
+            val sB = repo.searchCharacters(query = nameB, perPage = 1).firstOrNull() ?: return@runCatching null
+            var dA = repo.loadCharacterDossier(sA.id) ?: return@runCatching null
+            var dB = repo.loadCharacterDossier(sB.id) ?: return@runCatching null
+            if (token.isNotBlank()) {
+                if (!dA.aiEnriched) dA = repo.enrichWithZenkaAi(token, dA)
+                if (!dB.aiEnriched) dB = repo.enrichWithZenkaAi(token, dB)
+            }
+            val sim = repo.simulateBattle(token, dA, dB)
+            if (!sim.hasStats) return@runCatching null
+            fun axesToMap(axes: List<com.nyyrox.aniverse.data.character.PowerStatAxis>): Map<String, Int> =
+                axes.mapNotNull { ax -> ax.value?.let { ax.key.uppercase() to it } }.toMap()
+            AiVsComparisonData(
+                nameA = dA.name,
+                imageA = dA.imageUrl,
+                nameB = dB.name,
+                imageB = dB.imageUrl,
+                winProbA = sim.winProbabilityA ?: 50,
+                winnerName = sim.winnerName,
+                statsA = axesToMap(dA.powerStats.axes),
+                statsB = axesToMap(dB.powerStats.axes),
+                summary = sim.summary
+            )
+        }.getOrNull()
+    }
+
+    /** Searches YouTube for character edits, AMVs, or show trailers/clips and attaches playable stream metadata. */
+    private suspend fun extractVideosOnDevice(
+        ctx: Context,
+        prompt: String,
+        reply: String,
+        cards: List<AiAnimeCard>,
+        history: List<AiChatMessage>
+    ): List<AiVideoResult> = withContext(Dispatchers.IO) {
+        val vsPair = detectVsPair(prompt)
+        val wantsEdit = vsPair != null || Regex("\\b(edit|edits|amv|twixtor|velocity|reels?|instagram|insta)\\b", RegexOption.IGNORE_CASE).containsMatchIn(prompt)
+        val isInfoRequest = Regex("\\b(tell me|about|who's|whos|who is|what's|whats|what is|explain|show)\\b", RegexOption.IGNORE_CASE).containsMatchIn(prompt)
+        val wantsVideo = wantsEdit || isInfoRequest || Regex("\\b(video|videos|clip|clips|trailer|trailers|scene|scenes|watch)\\b", RegexOption.IGNORE_CASE).containsMatchIn(prompt)
+        if (!wantsVideo) return@withContext emptyList()
+
+        val topic = if (vsPair != null) "${vsPair.first} vs ${vsPair.second}" else refineQueryFromAiReply(prompt, reply, cards, history)
+        if (topic.length < 2) return@withContext emptyList()
+
+        val ytQuery = if (vsPair != null) "$topic fight scene edit" else if (wantsEdit) "$topic edit" else topic
+        val ytResults = runCatching {
+            com.nyyrox.aniverse.data.extractor.YouTubeTrailerExtractor.searchYouTube(ytQuery, limit = 5)
+                .take(3)
+                .map { h ->
+                    val extracted = runCatching {
+                        com.nyyrox.aniverse.data.extractor.YouTubeTrailerExtractor.extract(h.videoId)
+                    }.getOrNull()
+                    val bestUrl = extracted?.hlsUrl ?: extracted?.progressiveFallback?.streamUrl ?: extracted?.streamUrl ?: extracted?.mpdUrl
+                    AiVideoResult(
+                        videoId = h.videoId,
+                        title = h.title,
+                        thumbnailUrl = h.thumbnailUrl,
+                        streamUrl = bestUrl,
+                        isHls = extracted?.hlsUrl != null,
+                        userAgent = extracted?.userAgent,
+                        duration = h.durationText,
+                        source = if (h.durationText == "Short" || wantsEdit) "YouTube Shorts" else "YouTube"
+                    )
+                }
+        }.getOrDefault(emptyList())
+
+        val igResults = runCatching {
+            ZenkaiWebExtractors.searchInstagramReels(ctx, topic, limit = 3).mapNotNull { p ->
+                if (p.directVideoUrl.isNullOrBlank() && p.imageUrl.isNullOrBlank()) return@mapNotNull null
+                val code = Regex("instagram\\.com/reels?/([A-Za-z0-9_-]+)").find(p.url)?.groupValues?.get(1)
+                    ?: return@mapNotNull null
+                AiVideoResult(
+                    videoId = "ig_$code",
+                    title = p.title,
+                    thumbnailUrl = p.imageUrl ?: "",
+                    streamUrl = p.directVideoUrl,
+                    isHls = false,
+                    duration = "Reel",
+                    source = "Instagram"
+                )
+            }
+        }.getOrDefault(emptyList())
+
+        val pinResults = runCatching {
+            val qEnc = java.net.URLEncoder.encode("site:pinterest.com/pin $topic anime video", "UTF-8")
+            val req = Request.Builder()
+                .url("https://html.duckduckgo.com/html/?q=$qEnc")
+                .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36")
+                .get()
+                .build()
+            val pinUrls = publicHttp.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) emptyList()
+                else Regex("""https?://(?:www\.)?pinterest\.com/pin/\d+/?""").findAll(resp.body?.string().orEmpty())
+                    .map { it.value }.distinct().take(3).toList()
+            }
+            pinUrls.mapNotNull { pUrl ->
+                val prev = ZenkaiWebExtractors.extractSocialLinkPreview(ctx, pUrl) ?: return@mapNotNull null
+                val vUrl = prev.directVideoUrl?.takeIf { it.startsWith("http") } ?: return@mapNotNull null
+                AiVideoResult(
+                    videoId = "pin_${pUrl.hashCode()}",
+                    title = prev.title,
+                    thumbnailUrl = prev.imageUrl ?: "",
+                    streamUrl = vUrl,
+                    isHls = vUrl.contains(".m3u8"),
+                    duration = "Pin Video",
+                    source = "Pinterest"
+                )
+            }
+        }.getOrDefault(emptyList())
+
+        (ytResults + igResults + pinResults).distinctBy { it.videoId }.take(6)
+    }
+
+    /**
+     * Verifies backend-returned cast against the AI reply so mismatched TMDB/AniList hits
+     * (e.g. picking a Japanese show named "Retro" for a 2025 Tamil film) are replaced or dropped.
+     */
+    private suspend fun verifyOrFixCast(
+        prompt: String,
+        reply: String,
+        rawCast: List<AiCastMember>,
+        animeCards: List<AiAnimeCard>,
+        history: List<AiChatMessage>
+    ): List<AiCastMember> = withContext(Dispatchers.IO) {
+        if (rawCast.isEmpty() && !Regex("\\b(cast|actors?|starring|stars|voice)\\b", RegexOption.IGNORE_CASE).containsMatchIn("$prompt $reply")) {
+            return@withContext rawCast
+        }
+        val replyLow = reply.lowercase()
+        val anyCastInReply = rawCast.any { m ->
+            val n = m.name.trim().lowercase()
+            n.length >= 4 && replyLow.contains(n)
+        }
+        val hasSuspiciousRole = rawCast.any { (it.role ?: "").contains("Self - Host", ignoreCase = true) }
+        val mentionsCastInReply = Regex("\\b(starring|stars|played by|cast:|cast\\b|directed by)\\b", RegexOption.IGNORE_CASE).containsMatchIn(reply)
+
+        if (rawCast.isNotEmpty() && anyCastInReply && !hasSuspiciousRole) {
+            return@withContext rawCast
+        }
+        if (rawCast.isNotEmpty() && !mentionsCastInReply && !hasSuspiciousRole && animeCards.isEmpty()) {
+            return@withContext rawCast
+        }
+
+        // Try AniList cast if an anime card is attached
+        val topAnime = animeCards.firstOrNull()
+        if (topAnime != null && topAnime.id > 0) {
+            val alCast = runCatching {
+                val gql = """
+                    query (${'$'}id: Int) {
+                      Media(id: ${'$'}id) {
+                        characters(sort: [ROLE, FAVOURITES_DESC], page: 1, perPage: 8) {
+                          edges {
+                            role
+                            node { name { full } image { medium large } }
+                            voiceActors(language: JAPANESE, sort: FAVOURITES_DESC) { name { full } image { medium large } }
+                          }
+                        }
+                      }
+                    }
+                """.trimIndent()
+                val body = JSONObject().put("query", gql).put("variables", JSONObject().put("id", topAnime.id)).toString()
+                    .toRequestBody("application/json".toMediaTypeOrNull())
+                val req = Request.Builder().url("https://graphql.anilist.co").post(body).build()
+                publicHttp.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) return@use emptyList()
+                    val edges = JSONObject(resp.body?.string() ?: "{}")
+                        .optJSONObject("data")?.optJSONObject("Media")
+                        ?.optJSONObject("characters")?.optJSONArray("edges") ?: return@use emptyList()
+                    buildList {
+                        for (i in 0 until edges.length()) {
+                            val e = edges.optJSONObject(i) ?: continue
+                            val chName = e.optJSONObject("node")?.optJSONObject("name")?.optString("full").orEmpty()
+                            val va = e.optJSONArray("voiceActors")?.optJSONObject(0)
+                            val vaName = va?.optJSONObject("name")?.optString("full").orEmpty()
+                            val photo = va?.optJSONObject("image")?.optString("medium")
+                                ?: e.optJSONObject("node")?.optJSONObject("image")?.optString("medium").orEmpty()
+                            if (photo.startsWith("http") && (vaName.isNotBlank() || chName.isNotBlank())) {
+                                add(AiCastMember(name = vaName.ifBlank { chName }, role = chName.ifBlank { null }, photo = photo))
+                            }
+                        }
+                    }
+                }
+            }.getOrDefault(emptyList())
+            if (alCast.isNotEmpty()) return@withContext alCast
+        }
+
+        // Try TMDB multi-search via zenkai.cfd using title/year/actor hints from the reply or recent user prompt
+        val yearHint = Regex("\\b(19\\d{2}|20\\d{2})\\b").find(reply)?.groupValues?.getOrNull(1)
+        val queryCandidates = buildList {
+            Regex("(?:^|\\s)([A-Z][A-Za-z0-9:.'&-]{2,40})\\s+is\\s+(?:actually\\s+)?(?:a|an)\\b").find(reply)?.groupValues?.getOrNull(1)?.let(::add)
+            Regex("\"([^\"]{2,40})\"").findAll(reply).map { it.groupValues[1] }.forEach(::add)
+            val recentUser = (listOf(prompt) + history.filter { it.role == "user" }.takeLast(3).reversed().map { it.content })
+                .firstOrNull { !Regex("^(casts?|more info|tell me more|details)\\b", RegexOption.IGNORE_CASE).containsMatchIn(it.trim()) }
+            if (!recentUser.isNullOrBlank()) {
+                add(recentUser.replace(Regex("\\b(tell me|about|cast|casts|more info|movie|series|film)\\b", RegexOption.IGNORE_CASE), "").trim())
+            }
+        }.map { it.trim() }.filter { it.length >= 2 }.distinct().take(3)
+
+        for (q in queryCandidates) {
+            val fixed = runCatching {
+                val results = com.nyyrox.aniverse.data.movie.MovieRepository.search(q, "multi")
+                if (results.isEmpty()) return@runCatching emptyList()
+
+                var bestItem: com.nyyrox.aniverse.data.movie.MovieItem? = null
+                var bestScore = -1
+                for (item in results.take(8)) {
+                    if (item.type != "movie" && item.type != "tv") continue
+                    var score = 0
+                    if (yearHint != null && (item.year ?: "").startsWith(yearHint)) score += 5
+                    if (item.title.equals(q, ignoreCase = true)) score += 3
+                    if (replyLow.contains("tamil") && item.overview.contains("Tamil", true)) score += 4
+                    if (replyLow.contains("hindi") && item.overview.contains("Hindi", true)) score += 4
+                    if (replyLow.contains("malayalam") && item.overview.contains("Malayalam", true)) score += 4
+                    if (replyLow.contains("telugu") && item.overview.contains("Telugu", true)) score += 4
+                    if (score > bestScore) {
+                        bestScore = score
+                        bestItem = item
+                    }
+                }
+                val chosen = bestItem ?: return@runCatching emptyList()
+                if (bestScore <= 0) return@runCatching emptyList()
+
+                val details = com.nyyrox.aniverse.data.movie.MovieRepository.getDetails(chosen.id, chosen.type)
+                    ?: return@runCatching emptyList()
+                details.cast.take(8).mapNotNull { c ->
+                    val photo = c.photoUrl?.takeIf { it.startsWith("http") } ?: return@mapNotNull null
+                    AiCastMember(name = c.name, role = c.character.takeIf { it.isNotBlank() }, photo = photo)
+                }
+            }.getOrDefault(emptyList())
+            if (fixed.isNotEmpty()) return@withContext fixed
+        }
+
+        // If backend cast clearly contradicts the reply (named actors missing + suspicious role), hide wrong cast
+        if (mentionsCastInReply && !anyCastInReply) emptyList() else rawCast
     }
 
     /** Browser-style image search inside the APK: a hidden WebView loads Bing Images (device IP, no API key) and reads the result tiles. */
@@ -440,7 +953,7 @@ object ZenkaAiRepository {
             }
         }
 
-        if (Regex("\\b(web|search|check|info)\\b", RegexOption.IGNORE_CASE).containsMatchIn(cleanPrompt)) {
+        if (Regex("\\b(web|search|check|info|who is|what is|tell me about|explain)\\b", RegexOption.IGNORE_CASE).containsMatchIn(cleanPrompt)) {
             withContext(Dispatchers.Main) { onStatus("Searching the web...") }
             runCatching {
                 val qEnc = java.net.URLEncoder.encode(cleanShow.ifBlank { cleanPrompt }, "UTF-8")
@@ -512,25 +1025,29 @@ object ZenkaAiRepository {
         context: Context,
         vm: MainViewModel,
         message: String,
-        settings: UserAiSettings
+        settings: UserAiSettings,
+        imageDataUrl: String? = null
     ) {
-        val clean = message.trim()
+        val clean = message.trim().ifBlank { if (!imageDataUrl.isNullOrBlank()) "Analyze this image" else "" }
         if (clean.isEmpty() || _isSending.value) return
         val appCtx = context.applicationContext
         val priorHistory = ensureMessagesLoaded(appCtx)
-        val userMsg = AiChatMessage(role = "user", content = clean)
+        val userImgs = if (!imageDataUrl.isNullOrBlank()) listOf(AiImageResult(url = imageDataUrl, caption = "Uploaded image", source = "Device")) else emptyList()
+        val userMsg = AiChatMessage(role = "user", content = clean, images = userImgs)
         _messages.value = (priorHistory + userMsg).takeLast(40)
         saveLocalHistory(appCtx, _messages.value)
 
         _isSending.value = true
-        _thinkingStatus.value = "Typing..."
+        _thinkingStatus.value = if (!imageDataUrl.isNullOrBlank()) "Inspecting image..." else "Typing..."
         _streamingReply.value = ""
         _lastError.value = null
 
         repoScope.launch {
             val token = vm.supabaseRepo.getValidAuthToken()
                 ?: vm.supabaseRepo.getAuthToken().orEmpty()
-            val localSnap = buildLocalContextSnapshot(appCtx, vm)
+            val localSnap = buildLocalContextSnapshot(appCtx, vm).apply {
+                put("responseStyle", "concise_structured_summary")
+            }
             val urlRegex = Regex("""https?://[^\s<>"']+""", RegexOption.IGNORE_CASE)
             val matchedUrl = urlRegex.find(clean)?.value ?: if (Regex("\\b(there|that|this|link|url|page|episode|number)\\b", RegexOption.IGNORE_CASE).containsMatchIn(clean)) {
                 priorHistory.takeLast(3).asReversed().firstNotNullOfOrNull { urlRegex.find(it.content)?.value }
@@ -548,6 +1065,7 @@ object ZenkaAiRepository {
                 history = priorHistory,
                 localContext = localSnap,
                 aiSettings = settings,
+                imageDataUrl = imageDataUrl,
                 onStatus = { lbl -> _thinkingStatus.value = lbl },
                 onDelta = { chunk ->
                     _thinkingStatus.value = "Typing..."
@@ -555,51 +1073,103 @@ object ZenkaAiRepository {
                 }
             )
             res.onSuccess { r ->
-                val baseImages = if (r.images.isNotEmpty()) {
-                    r.images
-                } else {
-                    runCatching { extractImagesOnDevice(clean, r.animeCards) }.getOrDefault(emptyList())
+                val vsPair = if (r.vsComparison == null) detectVsPair(clean) else null
+                var fallbackVs = if (r.vsComparison != null) {
+                    r.vsComparison
+                } else if (vsPair != null) {
+                    _thinkingStatus.value = "Comparing ${vsPair.first} vs ${vsPair.second}..."
+                    buildVsComparison(appCtx, token, vsPair.first, vsPair.second)
+                } else null
+
+                if (fallbackVs != null && (fallbackVs.imageA.isNullOrBlank() || fallbackVs.imageB.isNullOrBlank())) {
+                    val imgA = fallbackVs.imageA ?: runCatching {
+                        ZenkaiWebExtractors.searchPinterestImages(appCtx, "${fallbackVs.nameA} anime", 0, emptySet()).firstOrNull()?.url
+                    }.getOrNull()
+                    val imgB = fallbackVs.imageB ?: runCatching {
+                        ZenkaiWebExtractors.searchPinterestImages(appCtx, "${fallbackVs.nameB} anime", 0, emptySet()).firstOrNull()?.url
+                    }.getOrNull()
+                    fallbackVs = fallbackVs.copy(imageA = imgA, imageB = imgB)
                 }
-                // top up to 5 reference images with an in-app browser search when the answer is about a title/cast
-                val resolvedImages = if (baseImages.size < 5 && (baseImages.isNotEmpty() || r.animeCards.isNotEmpty() || r.cast.isNotEmpty())) {
-                    val q = r.animeCards.firstOrNull()?.title ?: clean
-                    (baseImages + runCatching { webViewImageSearch(appCtx, q) }.getOrDefault(emptyList())).distinctBy { it.url }.take(5)
-                } else baseImages
+
+                val finalImages = if (r.images.isNotEmpty()) {
+                    r.images.distinctBy { it.url }.take(6)
+                } else if (fallbackVs != null) {
+                    val pA = runCatching { ZenkaiWebExtractors.searchPinterestImages(appCtx, "${fallbackVs.nameA} peak art", 0, emptySet()) }.getOrDefault(emptyList()).take(2)
+                    val pB = runCatching { ZenkaiWebExtractors.searchPinterestImages(appCtx, "${fallbackVs.nameB} peak art", 0, emptySet()) }.getOrDefault(emptyList()).take(2)
+                    (pA + pB).distinctBy { it.url }.take(6)
+                } else {
+                    val extracted = runCatching {
+                        extractImagesOnDevice(appCtx, clean, r.reply, r.animeCards, priorHistory)
+                    }.getOrDefault(emptyList())
+                    extracted.distinctBy { it.url }.take(6)
+                }
+
+                val baseVideos = if (r.videos.isNotEmpty()) {
+                    // Server searches are often blocked by Instagram; the phone's own IP usually does better
+                    val wantsReels = Regex("\\b(edits?|amv|reels?|insta|instagram)\\b|\\bvs\\b", RegexOption.IGNORE_CASE).containsMatchIn(clean)
+                    val reels = if (wantsReels && r.videos.none { it.videoId.startsWith("ig_") }) {
+                        runCatching {
+                            extractVideosOnDevice(appCtx, clean, r.reply, r.animeCards, priorHistory)
+                                .filter { it.videoId.startsWith("ig_") }
+                        }.getOrDefault(emptyList())
+                    } else emptyList()
+                    reels + r.videos
+                } else {
+                    runCatching {
+                        extractVideosOnDevice(appCtx, clean, r.reply, r.animeCards, priorHistory)
+                    }.getOrDefault(emptyList())
+                }
+
+                val resolvedVideos = if (baseVideos.isNotEmpty()) {
+                    _thinkingStatus.value = "Preparing videos..."
+                    baseVideos.map { v ->
+                        if (v.videoId.startsWith("ig_") && v.streamUrl.isNullOrBlank()) {
+                            val preview = runCatching { ZenkaiWebExtractors.extractSocialLinkPreview(appCtx, "https://www.instagram.com/reel/${v.videoId.removePrefix("ig_")}/") }.getOrNull()
+                            v.copy(
+                                streamUrl = preview?.directVideoUrl ?: v.streamUrl,
+                                thumbnailUrl = preview?.imageUrl ?: v.thumbnailUrl
+                            )
+                        } else if (v.streamUrl.isNullOrBlank()) {
+                            val ext = runCatching { com.nyyrox.aniverse.data.extractor.YouTubeTrailerExtractor.extract(v.videoId) }.getOrNull()
+                            val bestUrl = ext?.hlsUrl ?: ext?.progressiveFallback?.streamUrl ?: ext?.streamUrl ?: ext?.mpdUrl
+                            v.copy(
+                                streamUrl = bestUrl,
+                                isHls = ext?.hlsUrl != null,
+                                userAgent = ext?.userAgent
+                            )
+                        } else v
+                    }
+                } else emptyList()
+
+                val verifiedCast = runCatching {
+                    verifyOrFixCast(clean, r.reply, r.cast, r.animeCards, priorHistory)
+                }.getOrDefault(r.cast)
                 _isSending.value = false
                 _thinkingStatus.value = "Typing..."
                 _streamingReply.value = ""
+                val cleanedReply = if (finalImages.isNotEmpty() || resolvedVideos.isNotEmpty()) {
+                    r.reply
+                        .replace(Regex("(?im)^.*?(?:can't (?:browse Pinterest|pull up images|generate or pull direct video)|image search (?:didn't|isn't)[^.\\n]*|pulling anything up)[^\\n]*\\n*"), "")
+                        .trim()
+                        .ifBlank { "Here you go:" }
+                } else r.reply.trim()
                 val aiMsg = AiChatMessage(
                     role = "assistant",
-                    content = r.reply,
+                    content = cleanedReply,
                     animeCards = r.animeCards,
-                    images = resolvedImages,
-                    cast = r.cast,
+                    images = finalImages,
+                    videos = resolvedVideos,
+                    cast = verifiedCast,
+                    vsComparison = fallbackVs,
                     provider = r.provider
                 )
                 _messages.value = (_messages.value + aiMsg).takeLast(40)
                 saveLocalHistory(appCtx, _messages.value)
             }.onFailure { err ->
-                val onDevice = runCatching {
-                    fetchOnDeviceContext(clean, vm) { lbl -> _thinkingStatus.value = lbl }
-                }.getOrDefault(OnDeviceContext())
-                val fallbackImages = runCatching { extractImagesOnDevice(clean, onDevice.cards) }.getOrDefault(emptyList())
                 _isSending.value = false
                 _thinkingStatus.value = "Typing..."
                 _streamingReply.value = ""
-                val direct = onDevice.fallbackReply
-                if (!direct.isNullOrBlank()) {
-                    val aiMsg = AiChatMessage(
-                        role = "assistant",
-                        content = direct,
-                        animeCards = onDevice.cards,
-                        images = fallbackImages,
-                        provider = "zenkai-device"
-                    )
-                    _messages.value = (_messages.value + aiMsg).takeLast(40)
-                    saveLocalHistory(appCtx, _messages.value)
-                } else {
-                    _lastError.value = err.message ?: "Companion unavailable"
-                }
+                _lastError.value = err.message ?: "Companion unavailable"
             }
         }
     }
@@ -764,7 +1334,9 @@ object ZenkaAiRepository {
                             content = o.optString("content", ""),
                             animeCards = cards,
                             images = parseImages(o.optJSONArray("images")),
+                            videos = parseVideos(o.optJSONArray("videos")),
                             cast = parseCast(o.optJSONArray("cast")),
+                            vsComparison = parseVsComparison(o.optJSONObject("vsComparison")),
                             provider = o.optString("provider").takeIf { it.isNotBlank() && it != "null" },
                             ts = o.optLong("ts", System.currentTimeMillis())
                         )
@@ -806,6 +1378,29 @@ object ZenkaAiRepository {
                             .put("source", img.source)
                     )
                 }
+                val vidsArr = JSONArray()
+                m.videos.forEach { v ->
+                    vidsArr.put(
+                        JSONObject()
+                            .put("videoId", v.videoId)
+                            .put("title", v.title)
+                            .put("thumbnailUrl", v.thumbnailUrl)
+                            .put("duration", v.duration)
+                            .put("source", v.source)
+                    )
+                }
+                val vsObj = m.vsComparison?.let { vs ->
+                    JSONObject()
+                        .put("nameA", vs.nameA)
+                        .put("imageA", vs.imageA)
+                        .put("nameB", vs.nameB)
+                        .put("imageB", vs.imageB)
+                        .put("winProbA", vs.winProbA)
+                        .put("winnerName", vs.winnerName)
+                        .put("statsA", JSONObject(vs.statsA))
+                        .put("statsB", JSONObject(vs.statsB))
+                        .put("summary", vs.summary)
+                }
                 arr.put(
                     JSONObject()
                         .put("id", m.id)
@@ -813,6 +1408,8 @@ object ZenkaAiRepository {
                         .put("content", m.content)
                         .put("animeCards", cardsArr)
                         .put("images", imgsArr)
+                        .put("videos", vidsArr)
+                        .put("vsComparison", vsObj)
                         .put("cast", JSONArray().also { ca -> m.cast.forEach { c -> ca.put(JSONObject().put("name", c.name).put("role", c.role).put("photo", c.photo)) } })
                         .put("provider", m.provider)
                         .put("ts", m.ts)
@@ -920,6 +1517,53 @@ object ZenkaAiRepository {
         }
     }
 
+    private fun parseVideos(arr: JSONArray?): List<AiVideoResult> = buildList {
+        if (arr == null) return@buildList
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val vid = o.optString("videoId").takeIf { it.isNotBlank() && it != "null" } ?: continue
+            val title = o.optString("title", "Video")
+            val thumb = o.optString("thumbnailUrl").takeIf { it.startsWith("http") }
+                ?: if (!vid.startsWith("ig_")) "https://i.ytimg.com/vi/$vid/hqdefault.jpg" else ""
+            add(
+                AiVideoResult(
+                    videoId = vid,
+                    title = title,
+                    thumbnailUrl = thumb,
+                    duration = o.optString("duration").takeIf { it.isNotBlank() && it != "null" },
+                    source = o.optString("source", "YouTube").ifBlank { "YouTube" }
+                )
+            )
+        }
+    }
+
+    private fun parseVsComparison(o: JSONObject?): AiVsComparisonData? {
+        if (o == null) return null
+        val nameA = o.optString("nameA").takeIf { it.isNotBlank() } ?: return null
+        val nameB = o.optString("nameB").takeIf { it.isNotBlank() } ?: return null
+        fun readStats(obj: JSONObject?): Map<String, Int> {
+            if (obj == null) return emptyMap()
+            val m = linkedMapOf<String, Int>()
+            val keys = obj.keys()
+            while (keys.hasNext()) {
+                val k = keys.next()
+                m[k] = obj.optInt(k, 75)
+            }
+            return m
+        }
+        return AiVsComparisonData(
+            nameA = nameA,
+            imageA = o.optString("imageA").takeIf { it.startsWith("http") },
+            nameB = nameB,
+            imageB = o.optString("imageB").takeIf { it.startsWith("http") },
+            winProbA = o.optInt("winProbA", 50).coerceIn(1, 99),
+            winnerName = o.optString("winnerName", nameA),
+            statsA = readStats(o.optJSONObject("statsA")),
+            statsB = readStats(o.optJSONObject("statsB")),
+            summary = o.optString("summary", "")
+        )
+    }
+
     private fun parseImages(imgsArr: JSONArray?): List<AiImageResult> = buildList {
         if (imgsArr != null) {
             for (i in 0 until imgsArr.length()) {
@@ -943,6 +1587,7 @@ object ZenkaAiRepository {
         history: List<AiChatMessage>,
         localContext: JSONObject,
         aiSettings: UserAiSettings? = null,
+        imageDataUrl: String? = null,
         onStatus: ((String) -> Unit)? = null,
         onDelta: ((String) -> Unit)? = null
     ): Result<AiChatResponse> = withContext(Dispatchers.IO) {
@@ -966,6 +1611,10 @@ object ZenkaAiRepository {
                 .put("stream", useStream)
                 .apply {
                     if (aiSettings != null) put("aiSettings", aiSettings.toJson())
+                    if (!imageDataUrl.isNullOrBlank()) {
+                        put("image", imageDataUrl)
+                        put("images", JSONArray().put(imageDataUrl))
+                    }
                 }
                 .toString()
                 .toRequestBody("application/json".toMediaTypeOrNull())
@@ -977,8 +1626,8 @@ object ZenkaAiRepository {
                 .build()
 
             val streamClient = http.newBuilder()
-                .callTimeout(45, java.util.concurrent.TimeUnit.SECONDS)
-                .readTimeout(45, java.util.concurrent.TimeUnit.SECONDS)
+                .callTimeout(90, java.util.concurrent.TimeUnit.SECONDS)
+                .readTimeout(90, java.util.concurrent.TimeUnit.SECONDS)
                 .build()
 
             streamClient.newCall(req).execute().use { resp ->
@@ -1017,6 +1666,8 @@ object ZenkaAiRepository {
                             dailyLimit = root.optInt("dailyLimit", -1),
                             animeCards = parseAnimeCards(root.optJSONArray("animeCards")),
                             images = parseImages(root.optJSONArray("images")),
+                            videos = parseVideos(root.optJSONArray("videos")),
+                            vsComparison = parseVsComparison(root.optJSONObject("vsComparison")),
                             cast = parseCast(root.optJSONArray("cast"))
                         )
                     )
@@ -1037,6 +1688,8 @@ object ZenkaAiRepository {
                         dailyLimit = root.optInt("dailyLimit", -1),
                         animeCards = parseAnimeCards(root.optJSONArray("animeCards")),
                         images = parseImages(root.optJSONArray("images")),
+                        videos = parseVideos(root.optJSONArray("videos")),
+                        vsComparison = parseVsComparison(root.optJSONObject("vsComparison")),
                         cast = parseCast(root.optJSONArray("cast"))
                     )
                 )

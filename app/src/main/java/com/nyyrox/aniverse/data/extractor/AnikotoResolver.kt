@@ -53,6 +53,24 @@ object AnikotoResolver {
         val cacheKey = "$anilistId:$episode:$targetAudio:$server"
         streamCache[cacheKey]?.let { return@withContext it }
 
+        // Tier 0: Fast edge resolution via zenkai.cfd + Lovable HTTP/2 proxy
+        val edgeSrv = if (server == "vidstream") "vidstream" else "megaplay"
+        val fastEdge = runCatching {
+            kotlinx.coroutines.withTimeoutOrNull(5_000L) {
+                ZenkaiBackendResolver.fetchStream(
+                    anilistId = anilistId,
+                    episode = episode,
+                    server = edgeSrv,
+                    isDub = targetAudio == "dub",
+                    animeTitle = animeTitle
+                )
+            }
+        }.getOrNull()
+        if (fastEdge != null) {
+            streamCache[cacheKey] = fastEdge
+            return@withContext fastEdge
+        }
+
         // Tier 1: Client-Side Direct MegaPlay Extraction via AniList ID
         val directMegaPlay = resolveDirectMegaPlayWithServer(anilistId, episode, targetAudio, server)
         if (directMegaPlay != null) {

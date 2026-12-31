@@ -644,9 +644,9 @@ internal object CloudStreamLinkExtractor {
                 if (!next.isNullOrBlank()) extractAny(sourceName, next, url, depth + 1, res, sz, sp) else emptyList()
             }
             lower.contains("hblinks.") -> {
-                val html = kotlinx.coroutines.withTimeoutOrNull(6500L) { httpGet(url, referer) } ?: return emptyList()
+                val html = kotlinx.coroutines.withTimeoutOrNull(8500L) { httpGet(url, referer) } ?: return emptyList()
                 val doc = Jsoup.parse(html, url)
-                val anchors = doc.select("div#primary p a[href], div.entry-content a[href]")
+                val anchors = doc.select("div#primary a[href], div.entry-content a[href], a[href*='hubcloud.'], a[href*='vcloud.'], a[href*='hubdrive.'], a[href*='gdflix.'], a.btn[href]")
                     .map { it.attr("abs:href") }
                     .filter { it.startsWith("http") && !it.contains("hblinks.", true) && !isArchiveOrJunk(it) }
                     .distinct()
@@ -654,7 +654,7 @@ internal object CloudStreamLinkExtractor {
                 coroutineScope {
                     anchors.map { aUrl ->
                         async {
-                            kotlinx.coroutines.withTimeoutOrNull(11000L) {
+                            kotlinx.coroutines.withTimeoutOrNull(15000L) {
                                 extractAny(sourceName, aUrl, url, depth + 1, resolutionHint, sizeHint, specHint)
                             }.orEmpty()
                         }
@@ -3867,18 +3867,25 @@ internal object CloudStreamLinkExtractor {
                     }
                     val ct = resp.header("Content-Type").orEmpty().lowercase()
                     val disp = resp.header("Content-Disposition").orEmpty()
-                    val isM3u = link.format == "hls" || cleanTargetUrl.contains(".m3u8", ignoreCase = true) ||
+                    val isM3uHint = link.format.equals("hls", ignoreCase = true) ||
+                        link.format.equals("m3u8", ignoreCase = true) ||
+                        cleanTargetUrl.contains(".m3u8", ignoreCase = true) ||
                         ct.contains("mpegurl")
-                    if (ct.contains("text/html") || ct.contains("application/xhtml") ||
-                        ct.contains("application/json") || ct.contains("javascript") ||
-                        (!isM3u && ct.startsWith("text/"))
-                    ) {
-                        return@runCatching ProbeStatus.DEAD_DEFINITE to null
-                    }
                     val bytes = ByteArray(16)
                     val n = resp.body.byteStream().read(bytes)
+                    val head = if (n >= 1) {
+                        String(bytes, 0, n, Charsets.UTF_8).removePrefix("\uFEFF").trimStart()
+                    } else ""
+                    val isExtM3uBody = head.startsWith("#EXTM3U")
+                    val isM3u = isM3uHint || isExtM3uBody
+                    if (!isExtM3uBody && (
+                        ct.contains("text/html") || ct.contains("application/xhtml") ||
+                        ct.contains("application/json") || ct.contains("javascript") ||
+                        (!isM3u && ct.startsWith("text/"))
+                    )) {
+                        return@runCatching ProbeStatus.DEAD_DEFINITE to null
+                    }
                     if (n >= 1) {
-                        val head = String(bytes, 0, n, Charsets.UTF_8).removePrefix("\uFEFF").trimStart()
                         if (head.startsWith("<") || head.startsWith("{")) {
                             return@runCatching ProbeStatus.DEAD_DEFINITE to null
                         }

@@ -1,5 +1,9 @@
 package com.nyyrox.aniverse.ui.screens
 
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
+
 import com.nyyrox.aniverse.ui.theme.mochyPress
 import android.content.Intent
 import com.nyyrox.aniverse.ui.components.ZenkaExpression
@@ -596,7 +600,9 @@ fun NovelDetailScreen(
                                             text = tabTitle,
                                             color = if (isSelected) p.chipActiveText else p.textSub,
                                             fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                            fontSize = 12.sp
+                                            fontSize = 12.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
                                         )
                                     }
                                 }
@@ -898,7 +904,7 @@ fun NovelDetailScreen(
                                 }
                             }
                         } else {
-                            items(currentChunkChapters, key = { it.slug }) { ch ->
+                            items(currentChunkChapters.distinctBy { it.slug }, key = { it.slug }) { ch ->
                                 val isCurrent = lastReadChapter == ch.slug
                                 val isDownloaded = remember(downloadTasks, ch.slug) {
                                     vm.downloadManager.isNovelChapterDownloaded(novelSlug, ch.slug)
@@ -942,9 +948,11 @@ fun NovelDetailScreen(
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(
                                             text = ch.title,
-                                            fontSize = 13.sp,
+                                            fontSize = 13.5.sp,
                                             fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Medium,
-                                            color = if (isCurrent) p.accentText else p.text
+                                            color = if (isCurrent) p.accentText else p.text,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
                                         )
                                         if (!ch.releaseTime.isNullOrBlank()) {
                                             Text(

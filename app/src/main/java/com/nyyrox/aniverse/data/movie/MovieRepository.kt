@@ -516,6 +516,7 @@ object MovieRepository {
 
     val ANIME_TMDB_DIRECT_SERVERS: List<Pair<String, String>> = listOf(
         "moviebox" to "MovieBox",
+        "hdplay4u" to "HDPlay4u",
         "uhdmovies" to "UHDMovies",
         "4khdhub" to "4KHDHub",
         "streamplay" to "StreamPlay",
@@ -665,8 +666,8 @@ object MovieRepository {
     fun isTmdbDirectServerId(serverId: String?): Boolean {
         val norm = serverId?.lowercase()?.trim().orEmpty()
         if (norm in setOf(
-                "moviebox", "uhdmovies", "4khdhub", "streamplay", "vaplayer",
-                "hdhub4u", "moviesdrive", "moviesmod", "dudefilms", "bollyflix", "rogmovies", "showbox"
+                "moviebox", "hdplay4u", "vidrock", "fmftp", "uhdmovies", "4khdhub", "streamplay", "vaplayer",
+                "hdhub4u", "moviesdrive", "moviesmod", "dudefilms", "bollyflix", "rogmovies", "vegamovies", "showbox"
             )
         ) return true
         return com.nyyrox.aniverse.data.config.ZenkaiPluginManager.findInstalledByServerId(norm) != null
@@ -763,88 +764,55 @@ object MovieRepository {
         }
 
         val all = buildList {
+            if (com.nyyrox.aniverse.data.mapping.AnimeMappingRepository.isTmdbMapped(id, type)) {
+                add(
+                    MovieServerOption(
+                        id = "acdn",
+                        label = "ACDN",
+                        tags = listOf("AnimeSalt", "Multi-Audio", "Direct"),
+                        isDirect = true
+                    )
+                )
+            }
             // Dynamic Layer 2 (QuickJS) & Layer 3 (Stremio HTTP) providers
             addAll(dynamicServers)
-            add(
-                MovieServerOption(
-                    id = "moviebox",
-                    label = "MovieBox",
-                    tags = listOf("Direct", "Multi audio"),
-                    isDirect = true
+            val prefLang = com.nyyrox.aniverse.util.ZenkaiLocaleManager.currentLanguageCode.lowercase()
+            val preferRegional = prefLang in setOf("hi", "ta", "te", "ml", "kn", "bn", "mr", "pa", "gu", "ur") ||
+                java.util.Locale.getDefault().country.equals("IN", ignoreCase = true)
+
+            val srvHdPlay4u = MovieServerOption("hdplay4u", "HDPlay4u", listOf("Multi-Audio", "1080p", "HLS"), isDirect = true)
+            val srvHdHub4u = MovieServerOption("hdhub4u", "HDHub4u", listOf("IMDb", "Dual Audio", "4K"), isDirect = true)
+            val srvVegaMovies = MovieServerOption("vegamovies", "VegaMovies", listOf("Hindi", "Dual Audio", "Fast"), isDirect = true)
+            val srvMovieBox = MovieServerOption("moviebox", "MovieBox", listOf("Direct", "Multi audio"), isDirect = true)
+            val srvBollyflix = MovieServerOption("bollyflix", "Bollyflix", listOf("Hindi", "Dual Audio"), isDirect = true)
+            val srvMoviesDrive = MovieServerOption("moviesdrive", "MoviesDrive", listOf("IMDb", "4K", "Series"), isDirect = true)
+            val srvStreamPlay = MovieServerOption("streamplay", "StreamPlay", listOf("MoveNerds", "VidRock", "VadaPav"), isDirect = true)
+            val srvVaPlayer = MovieServerOption("vaplayer", "VaPlayer", listOf("Direct API", "MultiSub", "Fast"), isDirect = true)
+            val srvFmFtp = MovieServerOption("fmftp", "FM FTP", listOf("Direct MKV", "1080p", "Fast"), isDirect = true)
+            val srvVidRock = MovieServerOption("vidrock", "VidRock", listOf("Multi Server", "HLS", "Fast"), isDirect = true)
+            val srv4kHdHub = MovieServerOption("4khdhub", "4KHDHub", listOf("4K HDR", "Atmos/5.1", "Dual Audio"), isDirect = true)
+            val srvUhdMovies = MovieServerOption("uhdmovies", "UHDMovies", listOf("4K/2K", "HDR", "5.1 Audio"), isDirect = true)
+            val srvMoviesMod = MovieServerOption("moviesmod", "MoviesMod", listOf("4K", "1080p", "Direct"), isDirect = true)
+            val srvDudeFilms = MovieServerOption("dudefilms", "DudeFilms", listOf("Dual Audio", "Multi Audio"), isDirect = true)
+            val srvRogMovies = MovieServerOption("rogmovies", "RogMovies", listOf("Dual Audio", "Hindi", "CDN"), isDirect = true)
+
+            if (preferRegional) {
+                addAll(
+                    listOf(
+                        srvHdPlay4u, srvHdHub4u, srvVegaMovies, srvMovieBox, srvBollyflix,
+                        srvMoviesDrive, srv4kHdHub, srvUhdMovies, srvFmFtp, srvVidRock,
+                        srvStreamPlay, srvVaPlayer, srvMoviesMod, srvDudeFilms, srvRogMovies
+                    )
                 )
-            )
-            add(
-                MovieServerOption(
-                    id = "uhdmovies",
-                    label = "UHDMovies",
-                    tags = listOf("4K/2K", "HDR", "5.1 Audio"),
-                    isDirect = true
+            } else {
+                addAll(
+                    listOf(
+                        srvMoviesDrive, srvHdHub4u, srvHdPlay4u, srvMovieBox, srvStreamPlay,
+                        srvVaPlayer, srvFmFtp, srvVidRock, srv4kHdHub, srvUhdMovies,
+                        srvVegaMovies, srvBollyflix, srvMoviesMod, srvDudeFilms, srvRogMovies
+                    )
                 )
-            )
-            add(
-                MovieServerOption(
-                    id = "streamplay",
-                    label = "StreamPlay",
-                    tags = listOf("MoveNerds", "VidRock", "VadaPav"),
-                    isDirect = true
-                )
-            )
-            add(
-                MovieServerOption(
-                    id = "vaplayer",
-                    label = "VaPlayer",
-                    tags = listOf("Direct API", "MultiSub", "Fast"),
-                    isDirect = true
-                )
-            )
-            add(
-                MovieServerOption(
-                    id = "hdhub4u",
-                    label = "HDHub4u",
-                    tags = listOf("IMDb", "Dual Audio", "4K"),
-                    isDirect = true
-                )
-            )
-            add(
-                MovieServerOption(
-                    id = "moviesdrive",
-                    label = "MoviesDrive",
-                    tags = listOf("IMDb", "4K", "Series"),
-                    isDirect = true
-                )
-            )
-            add(
-                MovieServerOption(
-                    id = "moviesmod",
-                    label = "MoviesMod",
-                    tags = listOf("4K", "1080p", "Direct"),
-                    isDirect = true
-                )
-            )
-            add(
-                MovieServerOption(
-                    id = "dudefilms",
-                    label = "DudeFilms",
-                    tags = listOf("Dual Audio", "Multi Audio"),
-                    isDirect = true
-                )
-            )
-            add(
-                MovieServerOption(
-                    id = "bollyflix",
-                    label = "Bollyflix",
-                    tags = listOf("Hindi", "Dual Audio"),
-                    isDirect = true
-                )
-            )
-            add(
-                MovieServerOption(
-                    id = "rogmovies",
-                    label = "RogMovies",
-                    tags = listOf("Dual Audio", "Hindi", "CDN"),
-                    isDirect = true
-                )
-            )
+            }
             if (hasShowboxToken) {
                 add(
                     MovieServerOption(
@@ -855,42 +823,6 @@ object MovieRepository {
                     )
                 )
             }
-            add(
-                MovieServerOption(
-                    id = "vidlink",
-                    label = "Iron Man (4K)",
-                    tags = if (directDecryptOn) listOf("Direct Decrypt", "4K", "Subtitles") else listOf("Multi audio", "4K"),
-                    isDirect = false,
-                    embedUrl = if (isTv) "$vidlinkBase/tv/$id/$season/$episode" else "$vidlinkBase/movie/$id"
-                )
-            )
-            add(
-                MovieServerOption(
-                    id = "vidzee",
-                    label = "Captain America",
-                    tags = if (directDecryptOn) listOf("Direct Decrypt", "Multi audio") else listOf("Multi audio"),
-                    isDirect = false,
-                    embedUrl = if (isTv) "$vidzeeBase/embed/tv/$id/$season/$episode?lang=en" else "$vidzeeBase/embed/movie/$id?lang=en"
-                )
-            )
-            add(
-                MovieServerOption(
-                    id = "vidcore",
-                    label = "Hulk",
-                    tags = if (directDecryptOn) listOf("Direct Decrypt", "HD") else listOf("HD"),
-                    isDirect = false,
-                    embedUrl = if (isTv) "$vidcoreBase/tv/$id/$season/$episode?server=Crystal&autoPlay=true" else "$vidcoreBase/movie/$id?server=Crystal&autoPlay=true"
-                )
-            )
-            add(
-                MovieServerOption(
-                    id = "vidfast",
-                    label = "Hawkeye",
-                    tags = if (directDecryptOn) listOf("Direct Decrypt", "4K") else listOf("4K", "Fast"),
-                    isDirect = false,
-                    embedUrl = if (isTv) "$vidfastBase/tv/$id/$season/$episode" else "$vidfastBase/movie/$id"
-                )
-            )
         }
         val filtered = all.filter { opt ->
             pluginMgr.isPluginEnabledForType(opt.id, if (isTv) "series" else "movie")
@@ -929,6 +861,7 @@ object MovieRepository {
         // Dedicated Anime Servers via AniBridge mapping (ACDN, FlixCloud, Vidstream, MegaPlay)
         val animeServerType = when (targetServer) {
             "acdn", "animesalt-direct-dub" -> com.nyyrox.aniverse.data.extractor.ServerType.ACDN
+            "flixcloud-2", "flixcloud-2-sub", "flixcloud-2-dub", "flixcloud2" -> com.nyyrox.aniverse.data.extractor.ServerType.FLIXCLOUD_2
             "flixcloud", "flixcloud-sub", "flixcloud-dub" -> com.nyyrox.aniverse.data.extractor.ServerType.FLIXCLOUD
             "vidstream", "vidstream-sub", "vidstream-dub" -> com.nyyrox.aniverse.data.extractor.ServerType.VIDSTREAM
             "megaplay", "megaplay-sub", "megaplay-dub" -> com.nyyrox.aniverse.data.extractor.ServerType.MEGAPLAY
@@ -988,6 +921,52 @@ object MovieRepository {
                         }
                     )
                 }
+            } else if (animeServerType == com.nyyrox.aniverse.data.extractor.ServerType.ACDN) {
+                val tmdbCand = com.nyyrox.aniverse.data.mapping.AnimeMappingRepository.resolveTmdbCandidate(
+                    tmdbId = id,
+                    type = type,
+                    season = season,
+                    episode = episode,
+                    fallbackTitle = title
+                )
+                if (tmdbCand != null) {
+                    val dr = runCatching {
+                        com.nyyrox.aniverse.data.extractor.DirectStreamResolver.resolveAnimeSaltCandidate(
+                            candidate = tmdbCand,
+                            animeTitle = title ?: ""
+                        )
+                    }.getOrNull()
+                    if (dr != null && dr.streamUrl.isNotBlank()) {
+                        val fmt = if (dr.isHls) "hls" else "mp4"
+                        return@withContext MovieStreamResult(
+                            success = true,
+                            server = dr.serverName.ifBlank { "ACDN" },
+                            title = title ?: "",
+                            streamUrl = dr.streamUrl,
+                            quality = "Auto",
+                            format = fmt,
+                            headers = dr.headers,
+                            streams = listOf(
+                                MovieStream(
+                                    quality = "Auto",
+                                    format = fmt,
+                                    streamUrl = dr.streamUrl,
+                                    downloadUrl = dr.streamUrl,
+                                    headers = dr.headers
+                                )
+                            ),
+                            subtitles = dr.subtitles.map { st ->
+                                MovieSubtitle(
+                                    id = st.id,
+                                    label = st.label,
+                                    language = st.language,
+                                    url = st.url,
+                                    source = st.source
+                                )
+                            }
+                        )
+                    }
+                }
             }
             return@withContext MovieStreamResult(
                 success = false,
@@ -1016,9 +995,9 @@ object MovieRepository {
         }
 
         val directProviders = setOf(
-            "uhdmovies", "streamplay", "vaplayer",
+            "hdplay4u", "vidrock", "fmftp", "4khdhub", "uhdmovies", "streamplay", "vaplayer",
             "hdhub4u", "moviesdrive", "moviesmod", "dudefilms",
-            "bollyflix", "rogmovies", "showbox"
+            "bollyflix", "rogmovies", "vegamovies", "showbox"
         )
         if (targetServer in directProviders) {
             val direct = runCatching {
@@ -1075,7 +1054,7 @@ object MovieRepository {
         // 1. Native on-device MovieBox resolver (capped at 12s so fallback triggers promptly)
         if (com.nyyrox.aniverse.data.config.ZenkaiPluginManager.isPluginEnabled("moviebox")) {
             try {
-                val nativeRes = kotlinx.coroutines.withTimeoutOrNull(18_000L) {
+                val nativeRes = kotlinx.coroutines.withTimeoutOrNull(22_000L) {
                     MovieBoxResolver.resolveStream(
                         tmdbId = id,
                         type = type,
@@ -1386,7 +1365,7 @@ object MovieRepository {
                 overrideDetailPath = candidate.url.takeIf { it.isNotBlank() }
             )
         }
-        if (norm in setOf("bollyflix", "uhdmovies", "4khdhub", "hdhub4u", "moviesdrive", "moviesmod", "dudefilms", "rogmovies") &&
+        if (norm in setOf("bollyflix", "uhdmovies", "4khdhub", "hdhub4u", "hdplay4u", "moviesdrive", "moviesmod", "dudefilms", "rogmovies") &&
             candidate.url.startsWith("http", ignoreCase = true)
         ) {
             val resolved = CloudStreamMovieProviders.resolveByServer(

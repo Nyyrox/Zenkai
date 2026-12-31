@@ -223,7 +223,7 @@ fun PublicProfileScreen(
                 frame = vm.userProfile.avatarDecorationId ?: vm.userProfile.avatarFrameId,
                 bio = vm.userProfile.bio,
                 totalXp = effXp,
-                level = maxOf(vm.userProfile.level, effLvl),
+                level = if (effXp > 0L) effLvl else vm.userProfile.level,
                 streakCount = vm.userProfile.streakCount,
                 equippedTitle = vm.userProfile.equippedTitle,
                 equippedTextEffect = vm.userProfile.textEffectId,
@@ -1468,6 +1468,7 @@ fun PublicProfileScreen(
                                 var postPinned by remember(p.id, p.isPinned) { mutableStateOf(p.isPinned) }
                                 OledHubPostCard(
                                     post = p.copy(score = postScore, isPinned = postPinned),
+                                    authorProfile = profile,
                                     myVote = postVote,
                                     isSaved = postSaved,
                                     isOwner = !myUserId.isNullOrBlank() && myUserId == p.uid,

@@ -37,14 +37,8 @@ data class EpisodeCandidate(
 object AnimeMappingRepository {
     private const val TAG = "AnimeMappingRepo"
 
-    // Primary: Zenkai Web GitHub anime-mapping.json
-    // Primary: Zenkai Web GitHub anime-mapping.json (and high-speed edge mirrors)
-    private const val GITHUB_MAPPING_URL = "https://raw.githubusercontent.com/nyyrox2/Zenkai/main/public/anime-mapping.json"
-    private const val JSDELIVR_MAPPING_URL = "https://cdn.jsdelivr.net/gh/nyyrox2/Zenkai@main/public/anime-mapping.json"
-    private const val PAGES_MAPPING_URL = "https://zenkaii.pages.dev/anime-mapping.json"
-    private const val CFD_MAPPING_URL = "https://zenkai.cfd/anime-mapping.json"
-    private const val GITHUB_MAPPING_FALLBACK_URL = "https://raw.githubusercontent.com/nyyrox2/Zenkai/master/public/anime-mapping.json"
-    private const val VERCEL_MAPPING_URL = "https://aniversee.vercel.app/anime-mapping.json"
+    // Strictly use Zenkai Web GitHub anime-mapping.json
+    private const val GITHUB_MAPPING_URL = "https://raw.githubusercontent.com/Mahfoooozzzz/Zenkai/main/public/anime-mapping.json"
     private const val CACHE_FILE_NAME = "anime-mapping-cache.json"
 
     private val client = OkHttpClient.Builder()
@@ -269,8 +263,42 @@ object AnimeMappingRepository {
         return mappingCache.containsKey(anilistId.toString())
     }
 
+    fun isTmdbMapped(tmdbId: Int, type: String): Boolean {
+        if (tmdbId <= 0) return false
+        val kind = if (type.equals("movie", ignoreCase = true)) "movie" else "tv"
+        return mappingCache.containsKey("tmdb:$kind:$tmdbId")
+    }
+
+    fun resolveTmdbCandidate(
+        tmdbId: Int,
+        type: String,
+        season: Int,
+        episode: Int,
+        fallbackTitle: String? = null
+    ): EpisodeCandidate? {
+        if (tmdbId <= 0) return null
+        val kind = if (type.equals("movie", ignoreCase = true)) "movie" else "tv"
+        val entries = mappingCache["tmdb:$kind:$tmdbId"] ?: return null
+        if (entries.isEmpty()) return null
+        val picked = entries.first()
+        val isMov = kind == "movie" || picked.season == null || picked.season == 0
+        val targetSeason = if (isMov) null else season.coerceAtLeast(1)
+        val finalEp = if (picked.episodeOffset != null) maxOf(1, episode + picked.episodeOffset) else episode.coerceAtLeast(1)
+        val candidates = generateCandidateSlugs(picked.saltId)
+        val slug = if (isMov) picked.saltId else "${picked.saltId}-${targetSeason}x$finalEp"
+        return EpisodeCandidate(
+            saltId = picked.saltId,
+            season = targetSeason,
+            finalEp = finalEp,
+            isMovie = isMov,
+            source = "github-zenkai-tmdb-mapping",
+            candidateSlugs = candidates,
+            slug = slug
+        )
+    }
+
     /**
-     * Ensures an AniList show ID is mapped, fetching from GitHub/edge if not yet in cache.
+     * Ensures an AniList show ID is mapped, fetching from GitHub if not yet in cache.
      */
     suspend fun ensureMapped(anilistId: Int): Boolean = withContext(Dispatchers.IO) {
         if (anilistId <= 0) return@withContext false
@@ -339,39 +367,35 @@ object AnimeMappingRepository {
     }
 
     /**
-     * Asynchronously syncs latest mappings from Zenkai Web GitHub repository in background.
+     * Asynchronously syncs latest mappings strictly from Zenkai Web GitHub repository.
      */
     suspend fun syncRemoteMappings(): Boolean = withContext(Dispatchers.IO) {
-        val urls = listOf(GITHUB_MAPPING_URL, JSDELIVR_MAPPING_URL, PAGES_MAPPING_URL, CFD_MAPPING_URL, GITHUB_MAPPING_FALLBACK_URL, VERCEL_MAPPING_URL)
-        for (u in urls) {
-            try {
-                val req = Request.Builder()
-                    .url(u)
-                    .addHeader("Accept", "application/json")
-                    .addHeader("User-Agent", "Zenkai-Android-App")
-                    .build()
-                client.newCall(req).execute().use { resp ->
-                    if (resp.isSuccessful) {
-                        val body = resp.body.string()
-                        if (body.length > 500) {
-                            parseMappingJson(body)
-                            isSyncedFromRemote = true
-                            Log.d(TAG, "Synced ${mappingCache.size} mappings from GitHub ($u)")
+        try {
+            val req = Request.Builder()
+                .url(GITHUB_MAPPING_URL)
+                .addHeader("Accept", "application/json")
+                .addHeader("User-Agent", "Zenkai-Android-App")
+                .build()
+            client.newCall(req).execute().use { resp ->
+                if (resp.isSuccessful) {
+                    val body = resp.body.string()
+                    if (body.length > 500) {
+                        parseMappingJson(body)
+                        isSyncedFromRemote = true
+                        Log.d(TAG, "Synced ${mappingCache.size} mappings from GitHub ($GITHUB_MAPPING_URL)")
 
-                            // Cache to disk so app retains updated mappings offline
-                            appContext?.let { ctx ->
-                                try {
-                                    val cacheFile = File(ctx.filesDir, CACHE_FILE_NAME)
-                                    cacheFile.writeText(body, Charsets.UTF_8)
-                                } catch (_: Exception) {}
-                            }
-                            return@withContext true
+                        appContext?.let { ctx ->
+                            try {
+                                val cacheFile = File(ctx.filesDir, CACHE_FILE_NAME)
+                                cacheFile.writeText(body, Charsets.UTF_8)
+                            } catch (_: Exception) {}
                         }
+                        return@withContext true
                     }
                 }
-            } catch (e: Exception) {
-                Log.w(TAG, "Failed to sync mapping from $u: ${e.message}")
             }
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to sync mapping from $GITHUB_MAPPING_URL: ${e.message}")
         }
         false
     }

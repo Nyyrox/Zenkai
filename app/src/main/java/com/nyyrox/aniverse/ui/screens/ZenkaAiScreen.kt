@@ -28,13 +28,17 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -43,6 +47,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -57,15 +62,21 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -106,6 +117,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
+import coil3.compose.SubcomposeAsyncImage
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -151,6 +163,7 @@ private fun Modifier.bleed(pad: androidx.compose.ui.unit.Dp = 20.dp): Modifier =
 }
 
 private val IMG_MARKER = Regex("""\[\[IMG:(\d+)]]""")
+private val EMBED_MARKER = Regex("""\[\[(IMG|VIDEO):(\d+)]]|(\[\[VS_CARD]])""")
 private val STREAM_MARKER = Regex("""\[\[IMG:?\d*\]?\]?""")
 private val SPOILER = Regex("""\|\|([^|]+)\|\|""")
 
@@ -174,18 +187,13 @@ private fun EnterAnim(enabled: Boolean = true, delayMs: Int = 0, fromX: Float = 
     ) { content() }
 }
 
-/** Assistant text bubble: dark surface, hairline highlight border, soft drop shadow. */
+/** Clean non-bubble editorial assistant layout: borderless full-width prose with subtle spacing. */
 @Composable
 private fun AiBubble(content: @Composable () -> Unit) {
-    val shape = RoundedCornerShape(6.dp, 22.dp, 22.dp, 22.dp)
     Column(
         Modifier
-            .widthIn(max = 340.dp)
-            .shadow(10.dp, shape, ambientColor = Color.Black, spotColor = Color.Black)
-            .clip(shape)
-            .background(ZK.surface)
-            .border(1.dp, Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.14f), Color.White.copy(alpha = 0.04f))), shape)
-            .padding(horizontal = 15.dp, vertical = 12.dp)
+            .fillMaxWidth()
+            .padding(horizontal = 2.dp, vertical = 2.dp)
     ) { content() }
 }
 
@@ -392,29 +400,121 @@ fun ZenkaAiScreen(
                     val fresh = remember(msg.id) { System.currentTimeMillis() - msg.ts < 4000 }
                     EnterAnim(enabled = fresh, fromX = if (msg.role == "user") 90f else -90f) {
                     if (msg.role == "user") {
-                        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 10.dp, bottom = 4.dp),
+                            horizontalAlignment = Alignment.End,
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = "You",
+                                color = ZK.accent,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                textAlign = TextAlign.End
+                            )
                             Text(
                                 text = msg.content,
-                                color = Color.White,
-                                fontSize = 15.sp,
-                                lineHeight = 21.sp,
-                                modifier = Modifier
-                                    .widthIn(max = 300.dp)
-                                    .shadow(14.dp, RoundedCornerShape(22.dp, 22.dp, 6.dp, 22.dp), ambientColor = ZK.accent, spotColor = ZK.accent)
-                                    .clip(RoundedCornerShape(22.dp, 22.dp, 6.dp, 22.dp))
-                                    .background(Brush.linearGradient(listOf(ZK.accent, ZK.accentDeep)))
-                                    .padding(horizontal = 14.dp, vertical = 10.dp)
+                                color = ZK.text,
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.Medium,
+                                lineHeight = 23.sp,
+                                textAlign = TextAlign.End,
+                                modifier = Modifier.fillMaxWidth().padding(start = 48.dp)
                             )
                         }
                     } else {
-                        // Clean borderless Chai-style assistant message with inline images between paragraphs
+                        // Clean ChatGPT / Claude / Gemini-style borderless editorial response
                         Column(
-                            modifier = Modifier.fillMaxWidth().animateContentSize(),
-                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp).animateContentSize(),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    if (!settings.avatarUrl.isNullOrBlank()) {
+                                        AsyncImage(
+                                            model = settings.avatarUrl,
+                                            contentDescription = aiName,
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier.size(22.dp).clip(CircleShape)
+                                        )
+                                    } else {
+                                        Box(
+                                            modifier = Modifier.size(22.dp).clip(CircleShape).background(ZK.accent.copy(alpha = 0.2f)),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Box(Modifier.size(8.dp).clip(CircleShape).background(ZK.accent))
+                                        }
+                                    }
+                                    Text(aiName, color = ZK.text, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                                }
+                                Text(
+                                    text = "Copy",
+                                    color = ZK.dim,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .clickable {
+                                            val cm = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                                            cm.setPrimaryClip(android.content.ClipData.newPlainText(aiName, msg.content))
+                                            Toast.makeText(context, "Copied", Toast.LENGTH_SHORT).show()
+                                        }
+                                        .padding(horizontal = 8.dp, vertical = 3.dp)
+                                )
+                            }
+                            if (msg.vsComparison == null && (msg.images.isNotEmpty() || msg.cast.size > 1) && msg.content.length >= 140) {
+                            if (msg.cast.size > 1) {
+                                LazyRow(
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    items(msg.cast.take(4)) { c ->
+                                        Box(Modifier.width(260.dp)) {
+                                            AiCharacterSpotlightCard(
+                                                name = c.name,
+                                                subtitle = c.role ?: msg.animeCards.firstOrNull()?.title,
+                                                imageUrl = c.photo ?: msg.images.firstOrNull()?.url.orEmpty(),
+                                                badgeLabel = "CHARACTER INTEL"
+                                            )
+                                        }
+                                    }
+                                }
+                            } else if (msg.images.isNotEmpty() || msg.cast.isNotEmpty()) {
+                                val leadImg = msg.images.firstOrNull()
+                                val leadCast = msg.cast.firstOrNull()
+                                val charName = leadCast?.name?.takeIf { it.isNotBlank() }
+                                    ?: leadImg?.caption?.substringBefore("·")?.trim()?.takeIf { it.length in 2..40 }
+                                val charSub = leadCast?.role?.takeIf { it.isNotBlank() }
+                                    ?: msg.animeCards.firstOrNull()?.title
+                                    ?: leadImg?.source
+                                val spotImg = leadCast?.photo ?: leadImg?.url
+                                if (!charName.isNullOrBlank() && !spotImg.isNullOrBlank()) {
+                                    val isChar = msg.cast.isNotEmpty() || leadImg?.source.equals("AniList", true)
+                                    AiCharacterSpotlightCard(
+                                        name = charName,
+                                        subtitle = charSub,
+                                        imageUrl = spotImg,
+                                        badgeLabel = if (isChar) "CHARACTER INTEL" else "SPOTLIGHT"
+                                    )
+                                }
+                            }
+                            }
                             val imgs = msg.images
-                            val matches = remember(msg.content) { IMG_MARKER.findAll(msg.content).toList() }
+                            val vids = msg.videos
+                            val matches = remember(msg.content) { EMBED_MARKER.findAll(msg.content).toList() }
                             if (matches.isNotEmpty()) {
+                                val usedImgs = mutableSetOf<Int>()
+                                val usedVids = mutableSetOf<Int>()
+                                var renderedVs = false
                                 var cursor = 0
                                 matches.forEach { m ->
                                     if (m.range.first > cursor) {
@@ -423,8 +523,28 @@ fun ZenkaAiScreen(
                                             AiBubble { ZenkaRichText(segment) }
                                         }
                                     }
-                                    val imgIdx = m.groupValues[1].toIntOrNull() ?: -1
-                                    imgs.getOrNull(imgIdx)?.let { AiInlineImageCard(it) }
+                                    when {
+                                        m.groupValues[1] == "IMG" -> {
+                                            val imgIdx = m.groupValues[2].toIntOrNull() ?: -1
+                                            imgs.getOrNull(imgIdx)?.let {
+                                                usedImgs += imgIdx
+                                                AiInlineImageCard(it)
+                                            }
+                                        }
+                                        m.groupValues[1] == "VIDEO" -> {
+                                            val vidIdx = m.groupValues[2].toIntOrNull() ?: -1
+                                            vids.getOrNull(vidIdx)?.let {
+                                                usedVids += vidIdx
+                                                AiVideoStrip(listOf(it))
+                                            }
+                                        }
+                                        m.groupValues[3].isNotEmpty() -> {
+                                            msg.vsComparison?.let {
+                                                renderedVs = true
+                                                AiVsComparisonCard(it)
+                                            }
+                                        }
+                                    }
                                     cursor = m.range.last + 1
                                 }
                                 if (cursor < msg.content.length) {
@@ -433,15 +553,30 @@ fun ZenkaAiScreen(
                                         AiBubble { ZenkaRichText(tail) }
                                     }
                                 }
-                                val used = matches.mapNotNull { it.groupValues[1].toIntOrNull() }.toSet()
-                                AiImageStrip(imgs.filterIndexed { i, _ -> i !in used })
+                                val remImgs = imgs.filterIndexed { i, _ -> i !in usedImgs }
+                                if (remImgs.isNotEmpty()) AiImageStrip(remImgs)
+                                if (!renderedVs) msg.vsComparison?.let { AiVsComparisonCard(it) }
+                                val remVids = vids.filterIndexed { i, _ -> i !in usedVids }
+                                if (remVids.isNotEmpty()) AiVideoStrip(remVids)
                             } else {
-                                val paragraphs = msg.content.split(Regex("""\n{2,}""")).filter { it.isNotBlank() }
-                                paragraphs.forEachIndexed { pIdx, para ->
-                                    AiBubble { ZenkaRichText(para.trim()) }
-                                    imgs.getOrNull(pIdx)?.let { AiInlineImageCard(it) }
+                                val paragraphs = remember(msg.content) {
+                                    msg.content.trim().split(Regex("\\n\\s*\\n")).map { it.trim() }.filter { it.isNotBlank() }
                                 }
-                                AiImageStrip(imgs.drop(paragraphs.size))
+                                if (imgs.isNotEmpty() && paragraphs.size >= 2) {
+                                    val splitAt = minOf(2, paragraphs.size - 1)
+                                    val head = paragraphs.take(splitAt).joinToString("\n\n")
+                                    val tail = paragraphs.drop(splitAt).joinToString("\n\n")
+                                    AiBubble { ZenkaRichText(head) }
+                                    AiImageStrip(imgs)
+                                    if (tail.isNotBlank()) {
+                                        AiBubble { ZenkaRichText(tail) }
+                                    }
+                                } else {
+                                    AiBubble { ZenkaRichText(msg.content.trim()) }
+                                    AiImageStrip(imgs)
+                                }
+                                msg.vsComparison?.let { AiVsComparisonCard(it) }
+                                if (vids.isNotEmpty()) AiVideoStrip(vids)
                             }
                             if (msg.cast.isNotEmpty()) AiCastRow(msg.cast)
                             if (msg.animeCards.isNotEmpty()) {
@@ -470,10 +605,11 @@ fun ZenkaAiScreen(
         // Composer matching ZenkaAssistant.kt
         var focused by remember { mutableStateOf(false) }
         val borderC by animateColorAsState(if (focused) ZK.accent.copy(alpha = 0.75f) else ZK.lineStrong, tween(220), label = "composerBorder")
-        Box(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 12.dp)
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Row(
                 modifier = Modifier
@@ -542,12 +678,368 @@ private fun StreamingItem(listState: androidx.compose.foundation.lazy.LazyListSt
         }
     }
     AnimatedVisibility(visible = isSending, enter = fadeIn(tween(180)), exit = fadeOut(tween(90))) {
-        if (stream.isNotEmpty()) {
-            val clean = remember(stream) { stream.replace(STREAM_MARKER, "") }
-            AiBubble { Text(text = formatChaiProse(clean), color = ZK.text, fontSize = 15.sp, lineHeight = 22.sp) }
-        } else {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (stream.isNotEmpty()) {
+                val clean = remember(stream) { stream.replace(STREAM_MARKER, "") }
+                AiBubble { Text(text = formatChaiProse(clean), color = ZK.text, fontSize = 15.sp, lineHeight = 22.sp) }
+            }
             AiBubble { TypingDotsRow(label = status) }
+            val loadingMedia = status.contains("Pinterest", true) ||
+                status.contains("image", true) ||
+                status.contains("YouTube", true) ||
+                status.contains("Comparing", true)
+            if (loadingMedia) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Box(Modifier.weight(1f).height(120.dp).clip(RoundedCornerShape(14.dp)).shimmerBg())
+                        Box(Modifier.weight(1f).height(120.dp).clip(RoundedCornerShape(14.dp)).shimmerBg())
+                    }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Box(Modifier.weight(1f).height(84.dp).clip(RoundedCornerShape(12.dp)).shimmerBg())
+                        Box(Modifier.weight(1f).height(84.dp).clip(RoundedCornerShape(12.dp)).shimmerBg())
+                        Box(Modifier.weight(1f).height(84.dp).clip(RoundedCornerShape(12.dp)).shimmerBg())
+                    }
+                }
+            }
         }
+    }
+}
+
+@Composable
+private fun AiCharacterSpotlightCard(
+    name: String,
+    subtitle: String?,
+    imageUrl: String,
+    badgeLabel: String = "CHARACTER INTEL"
+) {
+    val shape = RoundedCornerShape(20.dp)
+    var openViewer by remember(imageUrl) { mutableStateOf(false) }
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(176.dp)
+            .clip(shape)
+            .background(Color(0xFF0D0D10))
+            .border(1.dp, ZK.lineStrong, shape)
+            .clickable { openViewer = true }
+    ) {
+        AsyncImage(
+            model = imageUrl.replaceFirst("http://", "https://"),
+            contentDescription = name,
+            contentScale = ContentScale.Crop,
+            alignment = Alignment.TopCenter,
+            modifier = Modifier.fillMaxSize()
+        )
+        Box(
+            Modifier.fillMaxSize().background(
+                Brush.verticalGradient(
+                    0.05f to Color.Black.copy(alpha = 0.2f),
+                    0.55f to Color.Black.copy(alpha = 0.55f),
+                    1f to Color(0xFF0D0D10)
+                )
+            )
+        )
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Text(
+                text = badgeLabel,
+                color = ZK.accent,
+                fontSize = 9.5.sp,
+                fontWeight = FontWeight.Black,
+                letterSpacing = 1.2.sp
+            )
+            Text(
+                text = name,
+                color = Color.White,
+                fontSize = 19.sp,
+                fontWeight = FontWeight.ExtraBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            if (!subtitle.isNullOrBlank()) {
+                Text(
+                    text = subtitle,
+                    color = Color.White.copy(alpha = 0.78f),
+                    fontSize = 12.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
+    if (openViewer) AiImageViewer(imageUrl, name, subtitle) { openViewer = false }
+}
+
+@Composable
+private fun AiVsComparisonCard(vs: com.nyyrox.aniverse.data.ai.AiVsComparisonData) {
+    var started by remember(vs.nameA, vs.nameB) { mutableStateOf(false) }
+    LaunchedEffect(vs.nameA, vs.nameB) { started = true }
+    val progress by animateFloatAsState(if (started) 1f else 0f, tween(900, easing = FastOutSlowInEasing), label = "vs")
+    val blue = Color(0xFF38BDF8)
+    val gold = Color(0xFFFFC53D)
+    val aWins = vs.winProbA >= 50
+    val shape = RoundedCornerShape(22.dp)
+
+    Column(
+        Modifier.fillMaxWidth().padding(vertical = 8.dp).clip(shape)
+            .background(Color(0xFF0D0D10)).border(1.dp, ZK.lineStrong, shape)
+    ) {
+        Box(Modifier.fillMaxWidth().height(230.dp), contentAlignment = Alignment.Center) {
+            Row(Modifier.fillMaxSize()) {
+                VsFighter(vs.imageA, vs.nameA, ZK.accent, aWins, Modifier.weight(1f))
+                VsFighter(vs.imageB, vs.nameB, blue, !aWins, Modifier.weight(1f))
+            }
+            Box(
+                Modifier.size(52.dp).clip(CircleShape).background(Color(0xFF0D0D10)).border(2.dp, gold, CircleShape),
+                contentAlignment = Alignment.Center
+            ) { Text("VS", color = gold, fontSize = 18.sp, fontWeight = FontWeight.Black, fontStyle = FontStyle.Italic) }
+        }
+
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text("${vs.winProbA}%", color = ZK.accent, fontSize = 24.sp, fontWeight = FontWeight.Black)
+                Text("${100 - vs.winProbA}%", color = blue, fontSize = 24.sp, fontWeight = FontWeight.Black)
+            }
+            val share = 0.5f + (vs.winProbA / 100f - 0.5f) * progress
+            Box(Modifier.fillMaxWidth().height(10.dp).clip(CircleShape).background(blue)) {
+                Box(Modifier.fillMaxHeight().fillMaxWidth(share.coerceIn(0.01f, 0.99f)).background(ZK.accent))
+            }
+
+            val labels = linkedMapOf("STR" to "Strength", "SPD" to "Speed", "DUR" to "Durability", "INT" to "Intellect", "NRG" to "Energy", "CMB" to "Combat")
+            labels.forEach { (key, label) ->
+                val a = vs.statsA[key] ?: 0
+                val b = vs.statsB[key] ?: 0
+                if (a > 0 || b > 0) {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("$a", color = if (a >= b) ZK.accent else ZK.muted, fontSize = 13.sp, fontWeight = FontWeight.Black)
+                            Text(label.uppercase(), color = ZK.muted, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+                            Text("$b", color = if (b >= a) blue else ZK.muted, fontSize = 13.sp, fontWeight = FontWeight.Black)
+                        }
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Box(Modifier.weight(1f).height(6.dp).clip(CircleShape).background(ZK.fillStrong), contentAlignment = Alignment.CenterEnd) {
+                                Box(Modifier.fillMaxHeight().fillMaxWidth((a / 100f * progress).coerceIn(0f, 1f)).background(ZK.accent))
+                            }
+                            Box(Modifier.weight(1f).height(6.dp).clip(CircleShape).background(ZK.fillStrong)) {
+                                Box(Modifier.fillMaxHeight().fillMaxWidth((b / 100f * progress).coerceIn(0f, 1f)).background(blue))
+                            }
+                        }
+                    }
+                }
+            }
+
+            Column(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
+                    .background(gold.copy(alpha = 0.10f)).border(1.dp, gold.copy(alpha = 0.45f), RoundedCornerShape(14.dp))
+                    .padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Text("WINNER · ${vs.winnerName}", color = gold, fontSize = 13.sp, fontWeight = FontWeight.Black)
+                if (vs.summary.isNotBlank()) Text(vs.summary, color = ZK.text, fontSize = 13.sp, lineHeight = 19.sp)
+            }
+        }
+    }
+}
+
+@Composable
+private fun VsFighter(image: String?, name: String, color: Color, winner: Boolean, modifier: Modifier) {
+    Box(modifier.fillMaxHeight().background(color.copy(alpha = 0.18f))) {
+        if (!image.isNullOrBlank()) {
+            AsyncImage(
+                model = image.replaceFirst("http://", "https://"),
+                contentDescription = name,
+                contentScale = ContentScale.Crop,
+                alignment = Alignment.TopCenter,
+                modifier = Modifier.fillMaxSize()
+            )
+        }
+        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.15f to color.copy(alpha = 0.15f), 0.55f to Color.Black.copy(alpha = 0.45f), 1f to Color(0xFF0D0D10))))
+        Column(Modifier.align(Alignment.BottomCenter).padding(8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            if (winner) Text("FAVOURITE", color = Color(0xFFFFC53D), fontSize = 9.sp, fontWeight = FontWeight.Black, letterSpacing = 1.sp)
+            Text(name, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Black, maxLines = 2, textAlign = TextAlign.Center, overflow = TextOverflow.Ellipsis)
+            Box(Modifier.padding(top = 4.dp).width(32.dp).height(3.dp).background(color))
+        }
+    }
+}
+
+/** Headings, bullets, numbered lists, tables and dividers; inline bold/italic via formatChaiProse. */
+@Composable
+private fun MdBlocks(text: String) {
+    val lines = remember(text) { text.lines() }
+    val numbered = Regex("""^(\d+)[.)]\s+(.*)""")
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        var i = 0
+        while (i < lines.size) {
+            val line = lines[i].trim()
+            val num = numbered.find(line)
+            when {
+                line.isEmpty() -> Unit
+                line.startsWith("```") -> {
+                    val lang = line.removePrefix("```").trim()
+                    val codeLines = mutableListOf<String>()
+                    i++
+                    while (i < lines.size && !lines[i].trim().startsWith("```")) {
+                        codeLines += lines[i]
+                        i++
+                    }
+                    AiCodeSnippetCard(
+                        lang = lang,
+                        code = codeLines.joinToString("\n").trimEnd()
+                    )
+                }
+                line.startsWith("|") -> {
+                    val rows = mutableListOf<List<String>>()
+                    while (i < lines.size && lines[i].trim().startsWith("|")) {
+                        val cells = lines[i].trim().trim('|').split("|").map { it.trim() }
+                        if (!cells.all { c -> c.all { it == '-' || it == ':' } }) rows += cells
+                        i++
+                    }
+                    i--
+                    val cols = rows.maxOfOrNull { it.size } ?: 0
+                    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).border(1.dp, ZK.lineStrong, RoundedCornerShape(12.dp))) {
+                        rows.forEachIndexed { r, row ->
+                            Row(Modifier.fillMaxWidth().background(if (r == 0) ZK.fillStrong else if (r % 2 == 0) ZK.fill else Color.Transparent).padding(horizontal = 10.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                for (c in 0 until cols) {
+                                    Text(formatChaiProse(row.getOrElse(c) { "" }), color = ZK.text, fontSize = 12.5.sp, lineHeight = 17.sp, fontWeight = if (r == 0) FontWeight.Bold else FontWeight.Normal, modifier = Modifier.weight(1f))
+                                }
+                            }
+                        }
+                    }
+                }
+                line.startsWith("#") -> Text(formatChaiProse(line.trimStart('#').trim()), color = ZK.text, fontSize = 17.sp, lineHeight = 23.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 8.dp))
+                line == "---" -> Box(Modifier.fillMaxWidth().height(1.dp).background(ZK.line))
+                line.startsWith("- ") || line.startsWith("* ") || line.startsWith("• ") -> MdItem("•", line.drop(2))
+                num != null -> MdItem("${num.groupValues[1]}.", num.groupValues[2])
+                else -> Text(formatChaiProse(line), color = ZK.text, fontSize = 15.sp, lineHeight = 22.sp)
+            }
+            i++
+        }
+    }
+}
+
+@Composable
+private fun AiCodeSnippetCard(lang: String, code: String) {
+    val context = LocalContext.current
+    var showHtmlPreview by remember(code) { mutableStateOf(false) }
+    val cleanLang = lang.trim()
+    val isHtml = remember(cleanLang, code) {
+        cleanLang.equals("html", ignoreCase = true) ||
+            cleanLang.equals("htm", ignoreCase = true) ||
+            Regex("""<!doctype\s+html|<html[\s>]|<body[\s>]|<script[\s>]|<style[\s>]""", RegexOption.IGNORE_CASE).containsMatchIn(code)
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 3.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(Color(0xFF0B0B0F))
+            .border(1.dp, ZK.lineStrong, RoundedCornerShape(14.dp))
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(ZK.fill)
+                .padding(horizontal = 12.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                text = cleanLang.ifBlank { "CODE" }.uppercase(),
+                color = ZK.muted,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold,
+                fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (isHtml) {
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(7.dp))
+                            .background(Color(0xFF10B981).copy(alpha = 0.22f))
+                            .clickable { showHtmlPreview = true }
+                            .padding(horizontal = 9.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(Icons.Default.PlayArrow, contentDescription = "Play HTML", tint = Color(0xFF6EE7B7), modifier = Modifier.size(14.dp))
+                        Text("Play", color = Color(0xFF6EE7B7), fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(7.dp))
+                        .background(ZK.fillStrong)
+                        .clickable {
+                            val cm = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+                            cm?.setPrimaryClip(android.content.ClipData.newPlainText("code", code))
+                            android.widget.Toast.makeText(context, "Code copied", android.widget.Toast.LENGTH_SHORT).show()
+                        }
+                        .padding(horizontal = 9.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Icon(Icons.Default.ContentCopy, contentDescription = "Copy", tint = ZK.text, modifier = Modifier.size(12.dp))
+                    Text("Copy", color = ZK.text, fontSize = 11.5.sp, fontWeight = FontWeight.Medium)
+                }
+            }
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 12.dp, vertical = 10.dp)
+        ) {
+            Text(
+                text = code,
+                color = Color(0xFFE4E4E7),
+                fontSize = 12.sp,
+                lineHeight = 17.sp,
+                fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace
+            )
+        }
+    }
+
+    if (showHtmlPreview) {
+        androidx.compose.ui.window.Dialog(
+            onDismissRequest = { showHtmlPreview = false },
+            properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            Column(Modifier.fillMaxSize().background(Color(0xFF0B0B0F)).statusBarsPadding().navigationBarsPadding()) {
+                Row(
+                    Modifier.fillMaxWidth().background(Color(0xFF141418)).padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text("HTML Live Preview", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                    IconButton(onClick = { showHtmlPreview = false }, modifier = Modifier.size(32.dp)) {
+                        Icon(Icons.Default.Close, contentDescription = "Close", tint = Color.White)
+                    }
+                }
+                androidx.compose.ui.viewinterop.AndroidView(
+                    factory = { ctx ->
+                        android.webkit.WebView(ctx).apply {
+                            settings.javaScriptEnabled = true
+                            settings.domStorageEnabled = true
+                            loadDataWithBaseURL("https://zenkai.cfd/", code, "text/html", "UTF-8", null)
+                        }
+                    },
+                    modifier = Modifier.fillMaxSize().weight(1f)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun MdItem(mark: String, body: String) {
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(mark, color = ZK.accent, fontSize = 15.sp, lineHeight = 22.sp, fontWeight = FontWeight.Bold)
+        Text(formatChaiProse(body), color = ZK.text, fontSize = 15.sp, lineHeight = 22.sp, modifier = Modifier.weight(1f))
     }
 }
 
@@ -556,12 +1048,7 @@ private fun ZenkaRichText(text: String) {
     val spoilerRegex = SPOILER
     val matches = remember(text) { spoilerRegex.findAll(text).toList() }
     if (matches.isEmpty()) {
-        Text(
-            text = formatChaiProse(text),
-            color = ZK.text,
-            fontSize = 15.sp,
-            lineHeight = 22.sp
-        )
+        MdBlocks(text)
         return
     }
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -570,12 +1057,7 @@ private fun ZenkaRichText(text: String) {
             if (m.range.first > cursor) {
                 val before = text.substring(cursor, m.range.first).trim()
                 if (before.isNotBlank()) {
-                    Text(
-                        text = formatChaiProse(before),
-                        color = ZK.text,
-                        fontSize = 15.sp,
-                        lineHeight = 22.sp
-                    )
+                    MdBlocks(before)
                 }
             }
             var revealed by remember(m.value) { mutableStateOf(false) }
@@ -599,12 +1081,7 @@ private fun ZenkaRichText(text: String) {
         if (cursor < text.length) {
             val after = text.substring(cursor).trim()
             if (after.isNotBlank()) {
-                Text(
-                    text = formatChaiProse(after),
-                    color = ZK.text,
-                    fontSize = 15.sp,
-                    lineHeight = 22.sp
-                )
+                MdBlocks(after)
             }
         }
     }
@@ -615,7 +1092,7 @@ private fun formatChaiProse(text: String): AnnotatedString = buildAnnotatedStrin
     var cursor = 0
     for (m in regex.findAll(text)) {
         if (m.range.first > cursor) {
-            append(text.substring(cursor, m.range.first))
+            append(text.substring(cursor, m.range.first).replace("*", ""))
         }
         val boldGroup = m.groupValues[1]
         val italicGroup = m.groupValues[2]
@@ -631,7 +1108,7 @@ private fun formatChaiProse(text: String): AnnotatedString = buildAnnotatedStrin
         cursor = m.range.last + 1
     }
     if (cursor < text.length) {
-        append(text.substring(cursor))
+        append(text.substring(cursor).replace("*", ""))
     }
 }
 
@@ -668,18 +1145,58 @@ private fun TypingDotsRow(label: String) {
 }
 
 @Composable
+private fun AiShimmerPhoto(
+    url: String,
+    contentDescription: String?,
+    modifier: Modifier = Modifier
+) {
+    var effectiveUrl by remember(url) {
+        val base = url.replaceFirst("http://", "https://")
+        mutableStateOf(
+            if (base.contains("i.pinimg.com/originals/", ignoreCase = true)) {
+                base.replace("/originals/", "/736x/", ignoreCase = true)
+            } else base
+        )
+    }
+    var loading by remember(effectiveUrl) { mutableStateOf(true) }
+    var failed by remember(effectiveUrl) { mutableStateOf(false) }
+    Box(modifier = modifier) {
+        AsyncImage(
+            model = effectiveUrl,
+            contentDescription = contentDescription,
+            contentScale = ContentScale.Crop,
+            onLoading = { loading = true; failed = false },
+            onSuccess = { loading = false; failed = false },
+            onError = {
+                if (effectiveUrl.contains("i.pinimg.com/736x/", ignoreCase = true)) {
+                    effectiveUrl = effectiveUrl.replace("/736x/", "/564x/", ignoreCase = true)
+                } else {
+                    loading = false; failed = true
+                }
+            },
+            modifier = Modifier.fillMaxSize()
+        )
+        if (loading) {
+            Box(Modifier.fillMaxSize().shimmerBg())
+        } else if (failed) {
+            Box(Modifier.fillMaxSize().background(ZK.fill), contentAlignment = Alignment.Center) {
+                Text("Image unavailable", color = ZK.dim, fontSize = 11.sp)
+            }
+        }
+    }
+}
+
+@Composable
 private fun AiInlineImageCard(img: AiImageResult) {
     var open by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxWidth().widthIn(max = 320.dp)) {
-        AsyncImage(
-            model = img.url.replaceFirst("http://", "https://"),
+        AiShimmerPhoto(
+            url = img.url,
             contentDescription = img.caption,
-            contentScale = ContentScale.Crop,
             modifier = Modifier
                 .fillMaxWidth()
                 .height(190.dp)
                 .clip(RoundedCornerShape(14.dp))
-                .shimmerBg()
                 .clickable { open = true }
         )
         if (!img.caption.isNullOrBlank()) {
@@ -693,17 +1210,425 @@ private fun AiInlineImageCard(img: AiImageResult) {
 private fun AiImageStrip(imgs: List<AiImageResult>) {
     if (imgs.isEmpty()) return
     var sel by remember { mutableStateOf<AiImageResult?>(null) }
-    LazyRow(Modifier.bleed(), contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        items(imgs, key = { it.url }) { im ->
-            AsyncImage(
-                model = im.url.replaceFirst("http://", "https://"),
-                contentDescription = im.caption,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.size(width = 150.dp, height = 104.dp).clip(RoundedCornerShape(14.dp)).shimmerBg().clickable { sel = im }
-            )
+    val shown = imgs.take(6)
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 6.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        when (shown.size) {
+            1 -> {
+                val im = shown[0]
+                AiShimmerPhoto(
+                    url = im.url,
+                    contentDescription = im.caption,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(190.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .clickable { sel = im }
+                )
+            }
+            2 -> {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    shown.forEach { im ->
+                        AiShimmerPhoto(
+                            url = im.url,
+                            contentDescription = im.caption,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(148.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .clickable { sel = im }
+                        )
+                    }
+                }
+            }
+            3 -> {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    AiShimmerPhoto(
+                        url = shown[0].url,
+                        contentDescription = shown[0].caption,
+                        modifier = Modifier
+                            .weight(1.15f)
+                            .height(196.dp)
+                            .clip(RoundedCornerShape(16.dp))
+                            .clickable { sel = shown[0] }
+                    )
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        shown.drop(1).forEach { im ->
+                            AiShimmerPhoto(
+                                url = im.url,
+                                contentDescription = im.caption,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(95.dp)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .clickable { sel = im }
+                            )
+                        }
+                    }
+                }
+            }
+            else -> {
+                val variant = kotlin.math.abs((shown.firstOrNull()?.url?.hashCode() ?: 0)) % 3
+                when (variant) {
+                    0 -> {
+                        // Editorial horizontal showcase rail
+                        LazyRow(
+                            Modifier.bleed(),
+                            contentPadding = PaddingValues(horizontal = 20.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            items(shown, key = { it.url }) { im ->
+                                AiShimmerPhoto(
+                                    url = im.url,
+                                    contentDescription = im.caption,
+                                    modifier = Modifier
+                                        .width(164.dp)
+                                        .height(212.dp)
+                                        .clip(RoundedCornerShape(16.dp))
+                                        .clickable { sel = im }
+                                )
+                            }
+                        }
+                    }
+                    1 -> {
+                        // Hero banner + bottom 3-up strip
+                        AiShimmerPhoto(
+                            url = shown[0].url,
+                            contentDescription = shown[0].caption,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(184.dp)
+                                .clip(RoundedCornerShape(16.dp))
+                                .clickable { sel = shown[0] }
+                        )
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            shown.drop(1).take(3).forEach { im ->
+                                AiShimmerPhoto(
+                                    url = im.url,
+                                    contentDescription = im.caption,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(104.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .clickable { sel = im }
+                                )
+                            }
+                        }
+                    }
+                    else -> {
+                        // Bento collage: 2-up top row + 3-up bottom row
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            shown.take(2).forEach { im ->
+                                AiShimmerPhoto(
+                                    url = im.url,
+                                    contentDescription = im.caption,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(138.dp)
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .clickable { sel = im }
+                                )
+                            }
+                        }
+                        val bottom = shown.drop(2)
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            bottom.take(3).forEach { im ->
+                                AiShimmerPhoto(
+                                    url = im.url,
+                                    contentDescription = im.caption,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(96.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .clickable { sel = im }
+                                )
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
     sel?.let { AiImageViewer(it.url, it.caption, it.source) { sel = null } }
+}
+
+@Composable
+private fun AiVideoStrip(videos: List<com.nyyrox.aniverse.data.ai.AiVideoResult>) {
+    if (videos.isEmpty()) return
+    var activeVideo by remember { mutableStateOf<com.nyyrox.aniverse.data.ai.AiVideoResult?>(null) }
+    LazyRow(
+        Modifier.bleed(),
+        contentPadding = PaddingValues(horizontal = 20.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        items(videos, key = { it.videoId }) { vid ->
+            val isShort = vid.duration.equals("Short", ignoreCase = true) ||
+                vid.duration.equals("Reel", ignoreCase = true) ||
+                vid.duration.equals("Pin Video", ignoreCase = true) ||
+                vid.source.contains("Short", ignoreCase = true) ||
+                vid.source.equals("Instagram", ignoreCase = true) ||
+                vid.source.equals("Pinterest", ignoreCase = true)
+            val cardW = if (isShort) 142.dp else 236.dp
+            val cardH = if (isShort) 226.dp else 134.dp
+            Box(
+                modifier = Modifier
+                    .width(cardW)
+                    .height(cardH)
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(ZK.fill)
+                    .border(1.dp, ZK.lineStrong, RoundedCornerShape(16.dp))
+                    .clickable { activeVideo = vid }
+            ) {
+                if (vid.thumbnailUrl.startsWith("http")) {
+                    AiShimmerPhoto(
+                        url = vid.thumbnailUrl,
+                        contentDescription = vid.title,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else {
+                    Box(
+                        Modifier.fillMaxSize().background(
+                            androidx.compose.ui.graphics.Brush.linearGradient(
+                                listOf(Color(0xFF2B1028), Color(0xFF141124), Color(0xFF0E0E14))
+                            )
+                        )
+                    )
+                }
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .background(
+                            androidx.compose.ui.graphics.Brush.verticalGradient(
+                                0f to Color.Black.copy(alpha = 0.25f),
+                                0.5f to Color.Transparent,
+                                1f to Color.Black.copy(alpha = 0.88f)
+                            )
+                        )
+                )
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .size(42.dp)
+                        .clip(CircleShape)
+                        .background(Color.Black.copy(alpha = 0.62f))
+                        .border(1.dp, Color.White.copy(alpha = 0.28f), CircleShape),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(Icons.Default.PlayArrow, contentDescription = "Play video", tint = Color.White, modifier = Modifier.size(22.dp))
+                }
+                if (!vid.duration.isNullOrBlank()) {
+                    Text(
+                        text = vid.duration,
+                        color = Color.White,
+                        fontSize = 9.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(8.dp)
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(Color.Black.copy(alpha = 0.65f))
+                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                    )
+                }
+                Text(
+                    text = vid.title,
+                    color = Color.White,
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    lineHeight = 15.sp,
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .padding(horizontal = 10.dp, vertical = 9.dp)
+                )
+            }
+        }
+    }
+    activeVideo?.let { v ->
+        AiVideoPlayerDialog(video = v, onDismiss = { activeVideo = null })
+    }
+}
+
+@Composable
+private fun AiVideoPlayerDialog(
+    video: com.nyyrox.aniverse.data.ai.AiVideoResult,
+    onDismiss: () -> Unit
+) {
+    val ctx = LocalContext.current
+    var extracted by remember(video.videoId) { mutableStateOf<com.nyyrox.aniverse.data.extractor.ExtractedTrailerStream?>(null) }
+    var retryCount by remember(video.videoId) { mutableIntStateOf(0) }
+    var useWebFallback by remember(video.videoId) { mutableStateOf(video.videoId.startsWith("ig_")) }
+    var loading by remember(video.videoId) { mutableStateOf(video.streamUrl.isNullOrBlank()) }
+
+    LaunchedEffect(video.videoId, retryCount) {
+        if (video.videoId.startsWith("ig_")) {
+            loading = false
+            return@LaunchedEffect
+        }
+        loading = true
+        if (retryCount > 0) com.nyyrox.aniverse.data.extractor.YouTubeTrailerExtractor.invalidate(video.videoId)
+        extracted = com.nyyrox.aniverse.data.extractor.YouTubeTrailerExtractor.extract(video.videoId)
+        if (extracted == null && video.streamUrl.isNullOrBlank()) useWebFallback = true
+        loading = false
+    }
+
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Box(Modifier.fillMaxSize().background(Color.Black)) {
+            val ext = extracted
+            val fallbackUrl = video.streamUrl
+            if (useWebFallback) {
+                val isIg = video.videoId.startsWith("ig_")
+                val isPortrait = isIg || video.duration.equals("Short", true) || video.duration.equals("Reel", true) || video.source.contains("Short", true)
+                val embedUrl = if (isIg) {
+                    "https://www.instagram.com/reel/${video.videoId.removePrefix("ig_")}/embed/captioned/"
+                } else {
+                    "https://www.youtube.com/embed/${video.videoId}?autoplay=1&playsinline=1&rel=0"
+                }
+                androidx.compose.ui.viewinterop.AndroidView(
+                    factory = { c ->
+                        android.webkit.WebView(c).apply {
+                            settings.javaScriptEnabled = true
+                            settings.domStorageEnabled = true
+                            settings.mediaPlaybackRequiresUserGesture = false
+                            settings.userAgentString = "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
+                            webChromeClient = android.webkit.WebChromeClient()
+                            webViewClient = android.webkit.WebViewClient()
+                            loadUrl(embedUrl)
+                        }
+                    },
+                    onRelease = { it.destroy() },
+                    modifier = if (isPortrait) {
+                        Modifier.align(Alignment.Center).fillMaxWidth().aspectRatio(9f / 16f)
+                    } else {
+                        Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(top = 64.dp)
+                    }
+                )
+            } else if (loading) {
+                CircularProgressIndicator(color = ZK.accent, modifier = Modifier.align(Alignment.Center))
+            } else if (ext != null || !fallbackUrl.isNullOrBlank()) {
+                val player = remember(ext, fallbackUrl) {
+                    val chosenVariant = ext?.let {
+                        com.nyyrox.aniverse.data.extractor.YouTubeTrailerExtractor.pickVariantForNetwork(
+                            it.variants,
+                            com.nyyrox.aniverse.data.extractor.YouTubeTrailerExtractor.detectHeroNetworkTier(ctx),
+                            com.nyyrox.aniverse.data.extractor.YouTubeTrailerExtractor.detectSafeAutoMaxHeight(ctx)
+                        )
+                    }
+                    val playUrl = ext?.hlsUrl ?: ext?.progressiveFallback?.streamUrl ?: chosenVariant?.streamUrl ?: ext?.streamUrl ?: fallbackUrl!!
+                    val ua = if (playUrl == ext?.progressiveFallback?.streamUrl) ext.progressiveFallback?.userAgent ?: ext.userAgent else chosenVariant?.userAgent ?: ext?.userAgent ?: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
+                    val isHls = (playUrl == ext?.hlsUrl) || playUrl.contains(".m3u8")
+                    val rawFactory = androidx.media3.datasource.DefaultHttpDataSource.Factory()
+                        .setUserAgent(ua)
+                        .setConnectTimeoutMs(15_000)
+                        .setReadTimeoutMs(20_000)
+                        .setAllowCrossProtocolRedirects(true)
+                    val videoFactory: androidx.media3.datasource.DataSource.Factory =
+                        if (!isHls && playUrl.contains("googlevideo.com")) {
+                            com.nyyrox.aniverse.data.extractor.YouTubeChunkedDataSourceFactory(rawFactory)
+                        } else rawFactory
+
+                    val mediaSource: androidx.media3.exoplayer.source.MediaSource = if (isHls) {
+                        androidx.media3.exoplayer.hls.HlsMediaSource.Factory(videoFactory)
+                            .createMediaSource(androidx.media3.common.MediaItem.fromUri(playUrl))
+                    } else {
+                        val vs = androidx.media3.exoplayer.source.ProgressiveMediaSource.Factory(videoFactory)
+                            .createMediaSource(androidx.media3.common.MediaItem.fromUri(playUrl))
+                        val isMuxedProg = playUrl == ext?.progressiveFallback?.streamUrl
+                        val audioUrl = if (isMuxedProg) null else chosenVariant?.audioUrl ?: ext?.audioUrl
+                        val isAdaptiveOnly = !isMuxedProg && (chosenVariant?.isAdaptiveVideoOnly == true || (chosenVariant == null && ext?.isAdaptiveVideoOnly == true))
+                        if (isAdaptiveOnly && !audioUrl.isNullOrBlank()) {
+                            val aUa = chosenVariant?.audioUserAgent ?: ext?.audioUserAgent ?: ua
+                            val aRaw = androidx.media3.datasource.DefaultHttpDataSource.Factory()
+                                .setUserAgent(aUa)
+                                .setConnectTimeoutMs(15_000)
+                                .setReadTimeoutMs(20_000)
+                                .setAllowCrossProtocolRedirects(true)
+                            val aFac = if (audioUrl.contains("googlevideo.com")) {
+                                com.nyyrox.aniverse.data.extractor.YouTubeChunkedDataSourceFactory(
+                                    aRaw,
+                                    com.nyyrox.aniverse.data.extractor.YouTubeChunkedDataSourceFactory.AUDIO_CHUNK_SIZE_BYTES
+                                )
+                            } else aRaw
+                            val audioSrc = androidx.media3.exoplayer.source.ProgressiveMediaSource.Factory(aFac)
+                                .createMediaSource(androidx.media3.common.MediaItem.fromUri(audioUrl))
+                            androidx.media3.exoplayer.source.MergingMediaSource(true, false, vs, audioSrc)
+                        } else vs
+                    }
+
+                    val loadControl = androidx.media3.exoplayer.DefaultLoadControl.Builder()
+                        .setBufferDurationsMs(15_000, 120_000, 1_500, 3_000)
+                        .build()
+
+                    androidx.media3.exoplayer.ExoPlayer.Builder(ctx)
+                        .setLoadControl(loadControl)
+                        .build().apply {
+                        addListener(object : androidx.media3.common.Player.Listener {
+                            override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+                                if (retryCount == 0 && !video.videoId.startsWith("ig_")) retryCount++
+                                else useWebFallback = true
+                            }
+                        })
+                        setMediaSource(mediaSource)
+                        prepare()
+                        playWhenReady = true
+                    }
+                }
+                DisposableEffect(player) {
+                    onDispose { player.release() }
+                }
+                androidx.compose.runtime.key(player) {
+                    androidx.compose.ui.viewinterop.AndroidView(
+                        factory = { c ->
+                            (android.view.LayoutInflater.from(c).inflate(com.nyyrox.aniverse.R.layout.view_texture_player, null) as androidx.media3.ui.PlayerView).apply {
+                                keepScreenOn = true
+                                this.player = player
+                                useController = true
+                            }
+                        },
+                        update = { pv -> if (pv.player !== player) pv.player = player },
+                        onRelease = { pv -> pv.player = null },
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+            } else {
+                Text("Could not extract playable stream", color = Color.White, modifier = Modifier.align(Alignment.Center))
+            }
+            if (!video.videoId.startsWith("ig_")) {
+                Text(
+                    text = if (useWebFallback) "Native Player" else "Web Player",
+                    color = Color.White,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .statusBarsPadding()
+                        .padding(14.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(Color.Black.copy(alpha = 0.6f))
+                        .clickable { useWebFallback = !useWebFallback }
+                        .padding(horizontal = 12.dp, vertical = 7.dp)
+                )
+            }
+            Box(
+                Modifier
+                    .align(Alignment.TopEnd)
+                    .statusBarsPadding()
+                    .padding(12.dp)
+                    .size(44.dp)
+                    .clip(CircleShape)
+                    .background(Color.Black.copy(alpha = 0.6f))
+                    .clickable(onClick = onDismiss),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(Icons.Default.Close, contentDescription = "Close", tint = Color.White, modifier = Modifier.size(22.dp))
+            }
+        }
+    }
 }
 
 @Composable

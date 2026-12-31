@@ -1090,6 +1090,7 @@ fun CinePlayerView(
     var activeSettingsTab by remember { mutableStateOf(PlayerSettingsTab.MAIN) }
     var showEpisodesOverlay by remember { mutableStateOf(false) }
     var showCcAudioSheet by remember { mutableStateOf(false) }
+    var showAudioSheet by remember { mutableStateOf(false) }
     val deviceProfile = LocalZenkaiDeviceProfile.current
     var videoFilters by remember { mutableStateOf(storageManager.getVideoFilters()) }
     var playerViewRef by remember { mutableStateOf<PlayerView?>(null) }
@@ -1651,7 +1652,8 @@ fun CinePlayerView(
                 isItalic = savedConfig.isItalic,
                 isUppercase = savedConfig.isUppercase,
                 letterSpacingSp = savedConfig.letterSpacingSp,
-                bottomPaddingDp = savedConfig.bottomPaddingDp
+                bottomPaddingDp = savedConfig.bottomPaddingDp,
+                sizeScale = savedConfig.sizeScale
             )
             isCaptionsEnabled = UserPreferences.getCaptionsEnabled(context).first()
             hasLoadedPreferences = true
@@ -1682,7 +1684,8 @@ fun CinePlayerView(
                     isItalic = captionConfig.isItalic,
                     isUppercase = captionConfig.isUppercase,
                     letterSpacingSp = captionConfig.letterSpacingSp,
-                    bottomPaddingDp = captionConfig.bottomPaddingDp
+                    bottomPaddingDp = captionConfig.bottomPaddingDp,
+                    sizeScale = captionConfig.sizeScale
                 )
             } catch (_: Exception) {}
         }
@@ -2211,13 +2214,13 @@ fun CinePlayerView(
                 disableMatroskaCueSeek = isUnseekableRemote
             )
 
-            // CloudStream-tuned LoadControl + live-edge low-latency buffer thresholds when playing live streams
+            // Fast hls.js-like LoadControl thresholds for snappy startup, seek & quality switching
             val loadControl = DefaultLoadControl.Builder()
                 .setBufferDurationsMs(
-                    /* minBufferMs = */ if (props.isLiveStream) 6_000 else 20_000,
-                    /* maxBufferMs = */ if (props.isLiveStream) 25_000 else 60_000,
-                    /* bufferForPlaybackMs = */ if (props.isLiveStream) 750 else 1_500,
-                    /* bufferForPlaybackAfterRebufferMs = */ if (props.isLiveStream) 1_500 else 3_000
+                    /* minBufferMs = */ if (props.isLiveStream) 6_000 else 15_000,
+                    /* maxBufferMs = */ if (props.isLiveStream) 25_000 else 50_000,
+                    /* bufferForPlaybackMs = */ if (props.isLiveStream) 750 else 500,
+                    /* bufferForPlaybackAfterRebufferMs = */ if (props.isLiveStream) 1_500 else 1_200
                 )
                 .setPrioritizeTimeOverSizeThresholds(true)
                 .setBackBuffer(if (props.isLiveStream) 5_000 else 30_000, !props.isLiveStream)
@@ -2228,7 +2231,7 @@ fun CinePlayerView(
                 decoderMode = decoderMode
             )
             val bandwidthMeter = DefaultBandwidthMeter.Builder(context)
-                .setInitialBitrateEstimate(8_000_000L)
+                .setInitialBitrateEstimate(2_200_000L)
                 .build()
             val mediaSourceFactory = androidx.media3.exoplayer.source.DefaultMediaSourceFactory(dataSourceFactory, extractorsFactory)
             val player = adopted?.player ?: ExoPlayer.Builder(context, renderersFactory)
@@ -2277,8 +2280,10 @@ fun CinePlayerView(
             val hasDrm = !props.drmScheme.isNullOrBlank()
             val isHlsStream = !isDashStream && (props.isHls || stream.isHls || playUrl.contains(".m3u8", ignoreCase = true))
             val isMp4Stream = !isHlsStream && !isDashStream && !isRtspStream
-            val useProxyForStream = !isDashStream && !isRtspStream && !hasDrm && (props.useStreamProxy || (!isDirectStream && !isMp4Stream))
-            val finalPlayUrl = if (isLocalFile || isAlreadyProxy || isTrailerMode || (!useProxyForStream && (isDirectStream || isMp4Stream || isDashStream || isRtspStream || hasDrm))) {
+            val isRemoteEdgeProxy = playUrl.contains("webpage-launchpad.lovable.app/api/public/proxy", ignoreCase = true) ||
+                playUrl.contains("zenkai.cfd/api/flixcloud/m3u8", ignoreCase = true)
+            val useProxyForStream = !isLocalFile && !isAlreadyProxy && !isRemoteEdgeProxy && !isTrailerMode && !isDashStream && !isRtspStream && !hasDrm
+            val finalPlayUrl = if (!useProxyForStream) {
                 playUrl
             } else {
                 val hlsHeaders = if (isHlsStream) effectiveHeaders + ("X-Is-Hls" to "1") else effectiveHeaders
@@ -2863,7 +2868,8 @@ fun CinePlayerView(
                         ?: userSelectedHlsInStream.takeIf { it > 0 }
                         ?: preferredQualityHeight.takeIf { it > 0 && latestExternalQualities.isEmpty() }
                         ?: 0
-                    if (effectivePrefH > 0 && qualities.isNotEmpty()) {
+                    val hasManualOverride = player.trackSelectionParameters.overrides.values.any { it.type == C.TRACK_TYPE_VIDEO }
+                    if (!hasManualOverride && effectivePrefH > 0 && qualities.isNotEmpty()) {
                         val matchingQuality = qualities.firstOrNull { it.height == effectivePrefH }
                             ?: qualities.filter { it.height in 1..effectivePrefH }.maxByOrNull { it.height }
                         if (matchingQuality != null && !matchingQuality.isSelected) {
@@ -3038,11 +3044,13 @@ fun CinePlayerView(
                 val attachIntent = Intent(context, com.nyyrox.aniverse.service.PlayerNotificationService::class.java).apply {
                     action = com.nyyrox.aniverse.service.PlayerNotificationService.ACTION_ATTACH
                 }
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    try { context.startForegroundService(attachIntent) } catch (_: Exception) { context.startService(attachIntent) }
-                } else {
+                try {
                     context.startService(attachIntent)
-                }
+                } catch (_: IllegalStateException) {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        try { context.startForegroundService(attachIntent) } catch (_: Exception) {}
+                    }
+                } catch (_: Exception) {}
             }
         }
     }
@@ -3360,7 +3368,7 @@ fun CinePlayerView(
 
     run {
     val hasAnyPlayerModal = showPlayerSettingsModal || showCaptionModal || showCaptionSettingsModal ||
-        showCcAudioSheet || showCastSheet || isLiveChatOpen
+        showCcAudioSheet || showAudioSheet || showCastSheet || isLiveChatOpen
     Box(
         modifier = modifier
             .fillMaxSize()
@@ -4287,7 +4295,8 @@ fun CinePlayerView(
 
                     // Active Subtitle / Caption Overlay
                     if (isCaptionsEnabled && activeCuesText != null) {
-                        val rawText = if (translationTargetLangCode != null) (translatedCueText ?: activeCuesText!!) else activeCuesText!!
+                        val rawOriginal = if (translationTargetLangCode != null) (translatedCueText ?: activeCuesText!!) else activeCuesText!!
+                        val rawText = fixCaptionMojibake(rawOriginal)
                         val displayText = if (captionConfig.isUppercase) rawText.uppercase() else rawText
                         val fontFam = resolveFontFamily(captionConfig.fontFamilyName)
                         val effectiveSp = if (isInPip) (captionConfig.fontSizeSp * captionConfig.sizeScale * 0.75f).sp else (captionConfig.fontSizeSp * captionConfig.sizeScale).sp
@@ -5976,21 +5985,57 @@ fun CinePlayerView(
                                     }
 
                                     if (!isTrailerMode) {
-                                        val isCcOrAudioActive = (isCaptionsEnabled && (activeCuesText != null || activeLoadedSubtitleUrl != null || subtitleTracks.any { it.isSelected })) ||
-                                            audioTracks.any { it.isSelected } || isDub
+                                        val activeAudioLangCode = audioTracks.firstOrNull { it.isSelected }?.let { tr ->
+                                            val raw = tr.language.takeIf { it.isNotBlank() && it != "und" } ?: tr.label
+                                            raw.trim().take(2).uppercase()
+                                        } ?: if (isDub) "DUB" else ""
+                                        val isAudioActive = audioTracks.size > 1 || isDub || externalAudioTracks.isNotEmpty()
                                         CxActionButton(
                                             size = actionBtnSize,
                                             onClick = {
                                                 showControls = true
                                                 controlsTimeoutKey++
-                                                showCcAudioSheet = true
+                                                showAudioSheet = true
+                                            },
+                                            modifier = Modifier.zenkaiFocus(CircleShape)
+                                        ) {
+                                            Box(contentAlignment = Alignment.Center) {
+                                                Icon(
+                                                    imageVector = Icons.Outlined.GraphicEq,
+                                                    contentDescription = "Audio Language",
+                                                    tint = if (isAudioActive) playerCustomization.accentColor.resolvedColor() else Color.White,
+                                                    modifier = Modifier.size(actionIconSize)
+                                                )
+                                                if (activeAudioLangCode.isNotBlank()) {
+                                                    Text(
+                                                        text = activeAudioLangCode,
+                                                        color = Color.White,
+                                                        fontSize = 7.5.sp,
+                                                        fontWeight = FontWeight.ExtraBold,
+                                                        modifier = Modifier
+                                                            .align(Alignment.BottomEnd)
+                                                            .clip(RoundedCornerShape(3.dp))
+                                                            .background(Color.Black.copy(alpha = 0.78f))
+                                                            .padding(horizontal = 2.dp)
+                                                    )
+                                                }
+                                            }
+                                        }
+
+                                        val isCcActive = isCaptionsEnabled && (activeCuesText != null || activeLoadedSubtitleUrl != null || subtitleTracks.any { it.isSelected })
+                                        CxActionButton(
+                                            size = actionBtnSize,
+                                            onClick = {
+                                                showControls = true
+                                                controlsTimeoutKey++
+                                                showCaptionModal = true
                                             },
                                             modifier = Modifier.zenkaiFocus(CircleShape)
                                         ) {
                                             Icon(
                                                 imageVector = Icons.Outlined.Subtitles,
-                                                contentDescription = "Audio & Subtitles",
-                                                tint = if (isCcOrAudioActive) playerCustomization.accentColor.resolvedColor() else Color.White,
+                                                contentDescription = "Captions",
+                                                tint = if (isCcActive) playerCustomization.accentColor.resolvedColor() else Color.White,
                                                 modifier = Modifier.size(actionIconSize)
                                             )
                                         }
@@ -6317,6 +6362,12 @@ fun CinePlayerView(
                     .build()
             }
             onSelectQualityTrack?.invoke(opt)
+        },
+        onVideoQualityHeightSelected = { h ->
+            tempStepDownMaxHeight = 0
+            userSelectedHlsInStream = h.coerceAtLeast(0)
+            preferredQualityHeight = h.coerceAtLeast(0)
+            userChangedGlobalQuality = true
         },
         availableServers = availableServers,
         currentServerName = serverName,
@@ -6756,6 +6807,63 @@ fun CinePlayerView(
                 .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
                 .build()
         }
+    }
+
+    // Dedicated Audio Track & Language Selector Modal
+    if (showAudioSheet) {
+        CxAudioModal(
+            audioTracks = audioTracks,
+            externalAudioTracks = externalAudioTracks,
+            isDub = isDub,
+            hasDubAvailable = hasDubAvailable,
+            serverName = serverName,
+            onSelectAudio = { track ->
+                if (isPartyGuest) {
+                    android.widget.Toast.makeText(context, "Audio mode is controlled by party host", android.widget.Toast.LENGTH_SHORT).show()
+                } else {
+                    hasUserSelectedAudioInSession = true
+                    val chosenLang = if (track.language.isNotBlank() && track.language != "und") track.language else track.label
+                    preferredAudioLanguage = chosenLang
+                    try {
+                        scope.launch(Dispatchers.IO) { UserPreferences.saveAudioLanguage(context, chosenLang) }
+                    } catch (_: Exception) {}
+                    exoPlayer?.let { p ->
+                        applyExoAudioTrack(p, track)
+                        if (sniffedStream?.isHls != true && hasStartedPlayback && p.currentPosition > 500L) {
+                            p.seekTo((p.currentPosition - 50L).coerceAtLeast(0L))
+                        }
+                    }
+                    audioTracks = audioTracks.map {
+                        it.copy(isSelected = it.groupIndex == track.groupIndex && it.trackIndex == track.trackIndex)
+                    }
+                    onActiveAudioTracksState?.invoke(track, audioTracks.size > 1)
+                    props.watchPartyController?.localAudioTrack(
+                        com.nyyrox.aniverse.party.AudioTrackRef(track.label, track.language)
+                    )
+                }
+            },
+            onSelectAudioTrack = { opt ->
+                if (isPartyGuest) {
+                    android.widget.Toast.makeText(context, "Audio mode is controlled by party host", android.widget.Toast.LENGTH_SHORT).show()
+                } else {
+                    if (currentPositionMs > 1000L) streamChangeResumeMs = currentPositionMs
+                    onSelectAudioTrack?.invoke(opt)
+                }
+            },
+            onSwitchAudioStream = if (onSwitchAudioStream != null) { targetDub ->
+                if (isPartyGuest) {
+                    android.widget.Toast.makeText(context, "Audio mode is controlled by party host", android.widget.Toast.LENGTH_SHORT).show()
+                } else {
+                    onSwitchAudioStream.invoke(targetDub)
+                }
+            } else null,
+            onOpenServers = {
+                showAudioSheet = false
+                activeSettingsTab = PlayerSettingsTab.SERVER
+                showPlayerSettingsModal = true
+            },
+            onDismiss = { showAudioSheet = false }
+        )
     }
 
     // Unified VLC Audio & Subtitles Modal
@@ -10885,5 +10993,209 @@ fun applyUpscaler(pv: PlayerView, level: UpscaleLevel) {
         v.invalidate()
     } catch (e: Throwable) {
         android.util.Log.e("Upscaler", "Failed to apply upscaler safely", e)
+    }
+}
+
+private fun fixCaptionMojibake(text: String): String {
+    if (!text.contains('â') && !text.contains('Ã')) return text
+    val repaired = runCatching {
+        val cp1252 = java.nio.charset.Charset.forName("windows-1252")
+        val bytes = text.toByteArray(cp1252)
+        val utf8 = String(bytes, Charsets.UTF_8)
+        if (!utf8.contains('\uFFFD')) utf8 else text
+    }.getOrDefault(text)
+    return repaired
+        .replace("â™ª", "♪")
+        .replace("â™«", "♫")
+        .replace("â€”", "—")
+        .replace("â€“", "–")
+        .replace("â€¦", "…")
+        .replace("â€˜", "‘")
+        .replace("â€™", "’")
+        .replace("â€œ", "“")
+        .replace("â€\u009D", "”")
+}
+
+@Composable
+private fun CxAudioModal(
+    audioTracks: List<AudioTrackInfo>,
+    externalAudioTracks: List<CinePlayerAudioOption>,
+    isDub: Boolean,
+    hasDubAvailable: Boolean,
+    serverName: String,
+    onSelectAudio: (AudioTrackInfo) -> Unit,
+    onSelectAudioTrack: (CinePlayerAudioOption) -> Unit,
+    onSwitchAudioStream: ((Boolean) -> Unit)?,
+    onOpenServers: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    androidx.compose.ui.window.Dialog(
+        onDismissRequest = onDismiss,
+        properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.55f))
+                .clickable(
+                    interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                    indication = null,
+                    onClick = onDismiss
+                ),
+            contentAlignment = Alignment.BottomCenter
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 520.dp)
+                    .clip(RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp))
+                    .background(Color(0xFF0E0E12))
+                    .clickable(
+                        interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                        indication = null,
+                        onClick = {}
+                    )
+                    .navigationBarsPadding()
+                    .padding(horizontal = 18.dp, vertical = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column {
+                    Text("Audio Language", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                    if (serverName.isNotBlank()) {
+                        Text("Server: $serverName", color = Color.White.copy(alpha = 0.55f), fontSize = 12.sp)
+                    }
+                }
+                IconButton(onClick = onDismiss) {
+                    Icon(Icons.Default.Close, contentDescription = "Close", tint = Color.White)
+                }
+            }
+
+            if (onSwitchAudioStream != null && (hasDubAvailable || isDub)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    listOf(false to "Subbed (Original)", true to "Dubbed").forEach { (dubFlag, label) ->
+                        val active = isDub == dubFlag
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(if (active) Color.White else Color(0xFF17171D))
+                                .border(1.dp, if (active) Color.White else Color.White.copy(alpha = 0.12f), RoundedCornerShape(12.dp))
+                                .clickable {
+                                    onSwitchAudioStream(dubFlag)
+                                    onDismiss()
+                                }
+                                .padding(vertical = 10.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(label, color = if (active) Color.Black else Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                }
+            }
+
+            if (audioTracks.isEmpty() && externalAudioTracks.isEmpty()) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(Color(0xFF16161C))
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        "Only 1 default audio track on this server.",
+                        color = Color.White.copy(alpha = 0.85f),
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                    Text(
+                        "Try switching to ACDN, HDPlay4u, or HDHub4u for Hindi / Multi-Audio.",
+                        color = Color.White.copy(alpha = 0.55f),
+                        fontSize = 12.sp
+                    )
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(Color.White.copy(alpha = 0.12f))
+                            .clickable { onOpenServers() }
+                            .padding(horizontal = 12.dp, vertical = 7.dp)
+                    ) {
+                        Text("Switch Server", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            } else {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    audioTracks.forEach { tr ->
+                        val langLabel = tr.label.ifBlank { tr.language.ifBlank { "Audio Track" } }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(if (tr.isSelected) Color.White.copy(alpha = 0.14f) else Color(0xFF16161C))
+                                .border(
+                                    1.dp,
+                                    if (tr.isSelected) Color.White.copy(alpha = 0.65f) else Color.White.copy(alpha = 0.08f),
+                                    RoundedCornerShape(12.dp)
+                                )
+                                .clickable {
+                                    onSelectAudio(tr)
+                                    onDismiss()
+                                }
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Text(langLabel, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                                val subMeta = listOfNotNull(
+                                    tr.language.takeIf { it.isNotBlank() && it != "und" }?.uppercase(),
+                                    tr.channelCount.takeIf { it > 0 }?.let { "${it}ch" }
+                                ).joinToString(" · ")
+                                if (subMeta.isNotBlank()) {
+                                    Text(subMeta, color = Color.White.copy(alpha = 0.55f), fontSize = 11.5.sp)
+                                }
+                            }
+                            if (tr.isSelected) {
+                                Icon(Icons.Default.Check, contentDescription = "Selected", tint = Color.White, modifier = Modifier.size(18.dp))
+                            }
+                        }
+                    }
+                    externalAudioTracks.forEach { opt ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(if (opt.isSelected) Color.White.copy(alpha = 0.14f) else Color(0xFF16161C))
+                                .border(
+                                    1.dp,
+                                    if (opt.isSelected) Color.White.copy(alpha = 0.65f) else Color.White.copy(alpha = 0.08f),
+                                    RoundedCornerShape(12.dp)
+                                )
+                                .clickable {
+                                    onSelectAudioTrack(opt)
+                                    onDismiss()
+                                }
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(opt.label, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                            if (opt.isSelected) {
+                                Icon(Icons.Default.Check, contentDescription = "Selected", tint = Color.White, modifier = Modifier.size(18.dp))
+                            }
+                        }
+                    }
+                }
+            }
+            }
+        }
     }
 }

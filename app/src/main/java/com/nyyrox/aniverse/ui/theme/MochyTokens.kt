@@ -210,79 +210,96 @@ fun MochySkeletonBox(
 @Composable
 fun MochyHomeSkeleton(modifier: Modifier = Modifier) {
     val brush = rememberMochyShimmerBrush()
+    val innerChip = Color.White.copy(alpha = 0.08f)
     Column(
         modifier = modifier
             .fillMaxWidth()
             .background(MochyTokens.Page)
             .padding(horizontal = MochyTokens.Gutter)
     ) {
-        // Hero skeleton
+        // Hero card skeleton matching the new editorial hero layout
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(420.dp)
+                .height(390.dp)
                 .clip(MochyTokens.GroupCardShape)
                 .background(brush)
-        )
+        ) {
+            Column(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 20.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Box(Modifier.width(96.dp).height(20.dp).clip(CircleShape).background(innerChip))
+                Box(Modifier.width(210.dp).height(26.dp).clip(RoundedCornerShape(8.dp)).background(innerChip))
+                Box(Modifier.width(240.dp).height(12.dp).clip(CircleShape).background(innerChip))
+                Spacer(Modifier.height(2.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.width(124.dp).height(40.dp).clip(CircleShape).background(innerChip))
+                    Box(Modifier.size(40.dp).clip(CircleShape).background(innerChip))
+                }
+            }
+        }
+        Spacer(Modifier.height(10.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(Modifier.width(18.dp).height(5.dp).clip(CircleShape).background(brush))
+            Spacer(Modifier.width(6.dp))
+            Box(Modifier.size(5.dp).clip(CircleShape).background(brush))
+            Spacer(Modifier.width(6.dp))
+            Box(Modifier.size(5.dp).clip(CircleShape).background(brush))
+        }
         Spacer(Modifier.height(MochyTokens.SectionGap))
-        // Section label skeleton
-        Box(
-            modifier = Modifier
-                .width(132.dp)
-                .height(16.dp)
-                .clip(CircleShape)
-                .background(brush)
-        )
+        // Continue Watching wide strip skeleton
+        Box(Modifier.width(156.dp).height(16.dp).clip(CircleShape).background(brush))
         Spacer(Modifier.height(12.dp))
-        // Row of 25dp media cards
+        Row(horizontalArrangement = Arrangement.spacedBy(MochyTokens.CardGap)) {
+            repeat(2) {
+                Box(
+                    modifier = Modifier
+                        .width(220.dp)
+                        .height(124.dp)
+                        .clip(MochyTokens.MediaCardShape)
+                        .background(brush)
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .fillMaxWidth()
+                            .padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Box(Modifier.fillMaxWidth(0.7f).height(12.dp).clip(CircleShape).background(innerChip))
+                        Box(Modifier.fillMaxWidth().height(4.dp).clip(CircleShape).background(innerChip))
+                    }
+                }
+            }
+        }
+        Spacer(Modifier.height(MochyTokens.SectionGap))
+        // Trending / Shelf section skeleton
+        Box(Modifier.width(136.dp).height(16.dp).clip(CircleShape).background(brush))
+        Spacer(Modifier.height(12.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(MochyTokens.CardGap)) {
             repeat(3) {
                 Column(modifier = Modifier.width(124.dp)) {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(172.dp)
+                            .height(176.dp)
                             .clip(MochyTokens.MediaCardShape)
                             .background(brush)
                     )
                     Spacer(Modifier.height(8.dp))
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth(0.8f)
-                            .height(12.dp)
-                            .clip(CircleShape)
-                            .background(brush)
-                    )
+                    Box(Modifier.fillMaxWidth(0.82f).height(12.dp).clip(CircleShape).background(brush))
                     Spacer(Modifier.height(4.dp))
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth(0.5f)
-                            .height(10.dp)
-                            .clip(CircleShape)
-                            .background(brush)
-                    )
+                    Box(Modifier.fillMaxWidth(0.52f).height(10.dp).clip(CircleShape).background(brush))
                 }
-            }
-        }
-        Spacer(Modifier.height(MochyTokens.SectionGap))
-        // Wide continue watching skeleton
-        Box(
-            modifier = Modifier
-                .width(156.dp)
-                .height(16.dp)
-                .clip(CircleShape)
-                .background(brush)
-        )
-        Spacer(Modifier.height(12.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(MochyTokens.CardGap)) {
-            repeat(2) {
-                Box(
-                    modifier = Modifier
-                        .width(230.dp)
-                        .height(132.dp)
-                        .clip(MochyTokens.MediaCardShape)
-                        .background(brush)
-                )
             }
         }
     }

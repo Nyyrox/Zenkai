@@ -408,7 +408,8 @@ data class TextEffectDef(
     val name: String,
     val minLevel: Int,
     val description: String,
-    val glowColor: Color
+    val glowColor: Color,
+    val coinPrice: Int = 0
 )
 
 val TEXT_EFFECTS: List<TextEffectDef> = listOf(
@@ -440,11 +441,44 @@ val TEXT_EFFECTS: List<TextEffectDef> = listOf(
     TextEffectDef("sakura", "Imperial Kyoto Sakura", 40, "Pearlescent rose luster and gentle blushing", Color(0xFFF472B6)),
     TextEffectDef("fog", "Spectral Phantom Mist", 43, "Cursed domain mist rolling through ghost-silver", Color(0xFF94A3B8)),
     TextEffectDef("glitch", "RGB Cyber Glitch (APK Max)", 46, "Real red/cyan chromatic aberration & scanlines", Color(0xFFFF0055)),
-    TextEffectDef("supernova", "Cosmic God Supernova", 50, "Ultraviolet, solar gold, and cyan stellar plasma", Color(0xFFFFD700))
+    TextEffectDef("supernova", "Cosmic God Supernova", 50, "Ultraviolet, solar gold, and cyan stellar plasma", Color(0xFFFFD700)),
+    TextEffectDef("katana", "Katana Slash", 52, "Diagonal crimson blade cleave splitting the name", Color(0xFFFF1744)),
+    TextEffectDef("shockwave", "Shockwave Pulse", 55, "Expanding amber concentric impact rings", Color(0xFFFF6D00)),
+    TextEffectDef("card_flip", "Holo Card Flip", 58, "Sequential 3D letter-by-letter card flip", Color(0xFF80DEEA)),
+    TextEffectDef("scanner", "Cyber Scanner", 60, "Laser sweep revealing wireframe to solid neon", Color(0xFF64FFDA)),
+    TextEffectDef("tide", "Abyssal Tide", 62, "Rising & cresting deep-ocean wave fill", Color(0xFF40C4FF)),
+    TextEffectDef("meteor_drop", "Meteor Drop", 65, "Letters slamming down like falling meteors", Color(0xFFFF5252)),
+    TextEffectDef("spin_wave", "Spin Wave", 68, "Cascading 360° letter spin wave", Color(0xFF69F0AE)),
+    TextEffectDef("dash", "Flash Step Dash", 70, "High-speed afterimage motion blur dash", Color(0xFF00E5FF)),
+    TextEffectDef("reflection", "Mirror Reflection", 72, "Rippling water-surface mirror reflection below", Color(0xFF7986CB)),
+    TextEffectDef("circuit", "Overclock Circuit", 75, "Pulsing cybernetic trace lines around letters", Color(0xFF18FFFF)),
+    TextEffectDef("reroll", "Slot Reroll", 78, "Vertical slot-machine glyph tumble", Color(0xFFFFD740)),
+    TextEffectDef("spotlight", "Stage Spotlight", 80, "Sweeping radial spotlight illuminating letters", Color(0xFF9C27B0)),
+    TextEffectDef("shards", "Crystal Shards", 82, "Horizontal prism slice & shard assembly", Color(0xFF536DFE)),
+    TextEffectDef("constellation", "Star Constellation", 85, "Connected starlight nodes tracing across the name", Color(0xFF82B1FF)),
+    TextEffectDef("singularity", "Gravity Singularity", 88, "Gravitational pull & orbiting accretion ring", Color(0xFF651FFF)),
+    TextEffectDef("seraph", "Seraphim Wings", 90, "Flapping radiant golden angel wings", Color(0xFFFFD54F)),
+    TextEffectDef("dragon", "Jade Dragon", 93, "Serpentine spirit dragon weaving around the name", Color(0xFF00BFA5)),
+    TextEffectDef("rune_circle", "Arcane Rune Circle", 95, "Rotating tilted arcane summoning seal", Color(0xFFE040FB)),
+    TextEffectDef("crown", "Sovereign Crown", 98, "Floating jeweled monarch crown above the name", Color(0xFFFFAB00)),
+    TextEffectDef("domain", "Domain Expansion", 100, "Void-black domain aura with crimson lightning", Color(0xFFD50000)),
+    TextEffectDef("te_coin_candy_jelly", "Candy Jelly", 1, "Glossy neon jelly bounce with bubbly shine", Color(0xFFFF4FA7), coinPrice = 2000),
+    TextEffectDef("te_coin_dragon_hoard", "Dragon's Hoard", 1, "Cascading golden coins & molten shine", Color(0xFFFFC107), coinPrice = 1500),
+    TextEffectDef("te_coin_frost_throne", "Frost Throne", 1, "Crystalline ice spires & drifting frost", Color(0xFF4FC3F7), coinPrice = 2500),
+    TextEffectDef("te_coin_blood_moon", "Blood Moon Ronin", 1, "Crimson eclipse & katana slash flash", Color(0xFFFF1744), coinPrice = 3500),
+    TextEffectDef("te_coin_time_stop", "Time Stop", 1, "Spinning clockwork gears that freeze time", Color(0xFFFFD180), coinPrice = 4500),
+    TextEffectDef("te_coin_comic_impact", "Manga Impact", 1, "Halftone gold-orange burst & impact lines", Color(0xFFFFD600), coinPrice = 5000),
+    TextEffectDef("te_coin_phoenix", "Phoenix Rebirth", 1, "Blazing golden wings & rising embers", Color(0xFFFF6D00), coinPrice = 6000),
+    TextEffectDef("te_coin_ukiyo_wave", "Ukiyo Great Wave", 1, "Woodblock ocean crests & seafoam", Color(0xFF1E88E5), coinPrice = 6500),
+    TextEffectDef("te_coin_black_flash", "Black Flash", 1, "Crimson cursed lightning & dark strike", Color(0xFFFF1744), coinPrice = 7500),
+    TextEffectDef("te_coin_kintsugi", "Obsidian Kintsugi", 1, "Dark lacquer veined with liquid gold", Color(0xFFD4AF37), coinPrice = 8000),
+    TextEffectDef("te_coin_galaxy_core", "Galaxy Core", 1, "Rotating spiral nebula & cosmic stars", Color(0xFF7C4DFF), coinPrice = 9000),
+    TextEffectDef("te_coin_divine_judgement", "Divine Judgement", 1, "Heavenly halo & radiant light pillar", Color(0xFFFFD740), coinPrice = 12000)
 )
 
-fun isEffectUnlocked(effectId: String, level: Int): Boolean {
+fun isEffectUnlocked(effectId: String, level: Int, ownedCoinEffects: Set<String> = emptySet()): Boolean {
     val eff = TEXT_EFFECTS.find { it.id.equals(effectId, ignoreCase = true) } ?: return true
+    if (eff.coinPrice > 0) return ownedCoinEffects.any { it.equals(eff.id, ignoreCase = true) }
     return level >= eff.minLevel
 }
 

@@ -46,6 +46,22 @@ object ServerExtensionManager {
 
     private val specs = listOf(
         ExtensionSpec(
+            id = "hdplay4u",
+            name = "HDPlay4u",
+            urlKeys = mapOf(
+                "hdplay4u" to "https://hdplay4u.net"
+            )
+        ),
+        ExtensionSpec(
+            id = "4khdhub",
+            name = "4KHDHub",
+            urlKeys = mapOf(
+                "4khdhub" to "https://4khdhub.one",
+                "hubcloud" to "https://hubcloud.mov",
+                "gdflix" to "https://new10.gdflix.io"
+            )
+        ),
+        ExtensionSpec(
             id = "hdhub4u",
             name = "HDHub4u",
             urlKeys = mapOf(

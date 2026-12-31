@@ -35,9 +35,12 @@ enum class MusicFlag(val key: String, val default: Boolean) {
 }
 
 enum class MusicPlayerDesign(val title: String, val subtitle: String) {
-    OBSIDIAN("Obsidian Minimal", "Centered square art & slim seekbar"),
-    VINYL("Vinyl Disc", "Rotating circular vinyl record"),
+    OBSIDIAN("Cover", "Large album art"),
     IMMERSIVE("Immersive Canvas", "Full-bleed art & frosted glass"),
+    CANVAS("Canvas", "Looping video or poster behind the controls"),
+    SLEEVE("Sleeve", "Record slides out while playing"),
+    CASSETTE("Cassette", "Spinning reels, cover as the label"),
+    BLOOM("Bloom", "Turning scalloped cover"),
     STUDIO("Studio Audiophile", "Live audio telemetry & EQ focus"),
 }
 

@@ -400,6 +400,7 @@ internal object WorkerMangaHelper {
                                 MangaSource.ASURA -> "as_"
                                 MangaSource.DEMONIC_SCANS -> "ds_"
                                 MangaSource.MANGADEX -> "md_"
+                                MangaSource.MANGAFIRE -> "mf_"
                             }
                             val chapters = mutableListOf<MangaChapter>()
                             for (i in 0 until arr.length()) {
@@ -492,6 +493,7 @@ internal object WorkerMangaHelper {
                                 MangaSource.ASURA -> "as_"
                                 MangaSource.DEMONIC_SCANS -> "ds_"
                                 MangaSource.MANGADEX -> "md_"
+                                MangaSource.MANGAFIRE -> "mf_"
                             }
                             return@withContext MangaInfo(
                                 id = "$prefix$cid",
@@ -558,6 +560,7 @@ internal object WorkerMangaHelper {
             MangaSource.ASURA -> "as_"
             MangaSource.DEMONIC_SCANS -> "ds_"
             MangaSource.MANGADEX -> "md_"
+            MangaSource.MANGAFIRE -> "mf_"
         }
         for (i in 0 until arr.length()) {
             val item = arr.optJSONObject(i) ?: continue
@@ -1980,5 +1983,366 @@ class DemonicScansRepository(
             .replace("&quot;", "\"")
             .replace(Regex("\\s+"), " ")
             .trim()
+    }
+}
+
+// ============================================================================
+// 7. MANGAFIRE REPOSITORY (https://mangafire.to - Multi-Language SPA via WebView)
+// ============================================================================
+class MangaFireRepository(
+    private val client: OkHttpClient = OkHttpClient.Builder()
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(20, TimeUnit.SECONDS)
+        .followRedirects(true)
+        .build()
+) : IMangaSourceRepository {
+    override val source: MangaSource = MangaSource.MANGAFIRE
+
+    private val baseUrl = "https://mangafire.to"
+    private val userAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
+
+    @android.annotation.SuppressLint("SetJavaScriptEnabled")
+    private suspend fun evalMangaFireDom(
+        url: String,
+        readyExpr: String,
+        extractExpr: String,
+        timeoutMs: Long = 11_000L
+    ): String? = kotlinx.coroutines.withTimeoutOrNull(timeoutMs) {
+        val ctx = com.nyyrox.aniverse.ZenkaiApplication.appContext ?: return@withTimeoutOrNull null
+        withContext(Dispatchers.Main) {
+            kotlinx.coroutines.suspendCancellableCoroutine<String?> { cont ->
+                val wv = android.webkit.WebView(ctx)
+                var finished = false
+                var attempts = 0
+                val maxAttempts = ((timeoutMs - 1500L) / 350L).toInt().coerceAtLeast(8)
+
+                fun finish(result: String?) {
+                    if (finished) return
+                    finished = true
+                    if (cont.isActive) cont.resumeWith(Result.success(result))
+                    wv.post {
+                        wv.stopLoading()
+                        wv.destroy()
+                    }
+                }
+
+                wv.settings.javaScriptEnabled = true
+                wv.settings.domStorageEnabled = true
+                wv.settings.loadsImagesAutomatically = false
+                wv.settings.blockNetworkImage = true
+                wv.settings.userAgentString = userAgent
+
+                fun decodeJsString(raw: String?): String? {
+                    if (raw == null || raw == "null") return null
+                    return try {
+                        org.json.JSONTokener(raw).nextValue() as? String
+                    } catch (_: Exception) {
+                        raw.trim('"')
+                    }
+                }
+
+                fun pollReady() {
+                    if (finished || !cont.isActive) return
+                    attempts++
+                    wv.evaluateJavascript("Boolean($readyExpr)") { readyRaw ->
+                        if (finished) return@evaluateJavascript
+                        if (readyRaw == "true" || attempts >= maxAttempts) {
+                            wv.evaluateJavascript(extractExpr) { outRaw ->
+                                finish(decodeJsString(outRaw))
+                            }
+                        } else {
+                            wv.postDelayed({ pollReady() }, 350L)
+                        }
+                    }
+                }
+
+                wv.webViewClient = object : android.webkit.WebViewClient() {
+                    override fun onPageFinished(view: android.webkit.WebView?, pageUrl: String?) {
+                        if (!finished) {
+                            wv.postDelayed({ pollReady() }, 450L)
+                        }
+                    }
+                }
+
+                cont.invokeOnCancellation {
+                    finished = true
+                    wv.post {
+                        wv.stopLoading()
+                        wv.destroy()
+                    }
+                }
+                wv.loadUrl(url)
+            }
+        }
+    }
+
+    private fun parseCardsJson(rawJson: String?): List<MangaCard> {
+        if (rawJson.isNullOrBlank()) return emptyList()
+        return try {
+            val arr = JSONArray(rawJson)
+            val out = mutableListOf<MangaCard>()
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val href = obj.optString("href").trim()
+                val slug = href.substringAfter("/title/").substringBefore("?").trim('/')
+                if (slug.isBlank()) continue
+                val title = obj.optString("title").trim()
+                    .takeIf { it.isNotBlank() && !it.equals("null", ignoreCase = true) } ?: continue
+                val poster = obj.optString("poster").trim()
+                    .takeIf { it.startsWith("http") }
+                val meta = obj.optString("meta").trim()
+                val type = when {
+                    meta.contains("Manhwa", ignoreCase = true) -> "Manhwa"
+                    meta.contains("Manhua", ignoreCase = true) -> "Manhua"
+                    else -> "Manga"
+                }
+                val ch = obj.optString("chapter").trim()
+                    .takeIf { it.isNotBlank() && !it.equals("null", ignoreCase = true) }
+                out.add(
+                    MangaCard(
+                        id = "mf_$slug",
+                        title = title,
+                        poster = poster,
+                        type = type,
+                        chapter = ch,
+                        source = source.id
+                    )
+                )
+            }
+            out.distinctBy { it.id }
+        } catch (e: Exception) {
+            Log.w("MangaFireRepo", "parseCardsJson error: ${e.message}")
+            emptyList()
+        }
+    }
+
+    private val extractBrowseCardsJs = """
+        JSON.stringify([...document.querySelectorAll('a.manga-row')].slice(0, 30).map(a => ({
+            href: a.getAttribute('href') || '',
+            title: a.querySelector('.manga-row__title')?.textContent?.trim() || '',
+            poster: a.querySelector('img.manga-row__thumb')?.getAttribute('src') || '',
+            meta: a.querySelector('.manga-row__meta')?.textContent?.trim() || '',
+            chapter: a.querySelector('.manga-row__chapter')?.textContent?.trim() || ''
+        })))
+    """.trimIndent()
+
+    override suspend fun getHome(): MangaHome = coroutineScope {
+        val raw = evalMangaFireDom(
+            url = "$baseUrl/browse",
+            readyExpr = "document.querySelectorAll('a.manga-row').length > 0",
+            extractExpr = extractBrowseCardsJs
+        )
+        val cards = parseCardsJson(raw)
+        val trending = cards.take(15)
+        val latest = cards.drop(15).take(20).ifEmpty { cards.take(20) }
+        val popular = cards.filter { !it.type.equals("Manhwa", ignoreCase = true) }.take(20).ifEmpty { trending }
+        val manhwa = cards.filter { it.type.equals("Manhwa", ignoreCase = true) }.take(20)
+        MangaHome(
+            trending = trending,
+            popular = popular,
+            topRated = popular,
+            manhwa = manhwa,
+            latest = latest,
+            newRelease = latest
+        )
+    }
+
+    override suspend fun search(query: String): List<MangaCard> {
+        val q = URLEncoder.encode(query.trim(), "UTF-8")
+        val targetUrl = if (q.isBlank()) "$baseUrl/browse" else "$baseUrl/browse?keyword=$q"
+        val raw = evalMangaFireDom(
+            url = targetUrl,
+            readyExpr = "document.querySelectorAll('a.manga-row').length > 0",
+            extractExpr = extractBrowseCardsJs
+        )
+        return parseCardsJson(raw)
+    }
+
+    override suspend fun getInfo(mangaId: String): MangaInfo? {
+        val slug = mangaId.removePrefix("mf_").substringBefore("?").trim('/')
+        if (slug.isBlank()) return null
+        val extractJs = """
+            JSON.stringify({
+                title: document.querySelector('h1, .manga-detail__title, .title')?.textContent?.trim() || '',
+                poster: document.querySelector('img[src*="mfcdn"], .manga-detail__poster img, .poster img')?.getAttribute('src') || '',
+                description: document.querySelector('.manga-detail__desc, .description, [itemprop="description"], p')?.textContent?.trim() || '',
+                genres: [...document.querySelectorAll('a[href*="genre"]')].map(e => e.textContent.trim()).filter(Boolean),
+                status: document.querySelector('.manga-detail__status, .status')?.textContent?.trim() || ''
+            })
+        """.trimIndent()
+        val raw = evalMangaFireDom(
+            url = "$baseUrl/title/$slug",
+            readyExpr = "document.querySelectorAll('a.chapter__num').length > 0 || (document.querySelector('h1')?.textContent?.trim()?.length || 0) > 0",
+            extractExpr = extractJs
+        ) ?: return null
+        return try {
+            val obj = JSONObject(raw)
+            val fallbackTitle = slug.substringAfter("-").replace("-", " ").trim()
+                .replaceFirstChar { it.uppercase() }
+            val title = obj.optString("title").trim()
+                .takeIf { it.isNotBlank() && !it.equals("null", ignoreCase = true) }
+                ?: fallbackTitle.ifBlank { return null }
+            val poster = obj.optString("poster").trim().takeIf { it.startsWith("http") }
+            val desc = obj.optString("description").trim()
+            val genresArr = obj.optJSONArray("genres")
+            val genres = buildList {
+                if (genresArr != null) {
+                    for (i in 0 until genresArr.length()) {
+                        val g = genresArr.optString(i).trim()
+                        if (g.isNotBlank() && !g.equals("null", ignoreCase = true)) add(g)
+                    }
+                }
+            }
+            val status = obj.optString("status").trim()
+                .takeIf { it.isNotBlank() && !it.equals("null", ignoreCase = true) }
+            MangaInfo(
+                id = "mf_$slug",
+                title = title,
+                poster = poster,
+                description = desc,
+                genres = genres,
+                authors = emptyList(),
+                status = status,
+                source = source.id
+            )
+        } catch (e: Exception) {
+            Log.w("MangaFireRepo", "getInfo parse error: ${e.message}")
+            null
+        }
+    }
+
+    override suspend fun getChapters(mangaId: String): List<MangaChapter> {
+        val slug = mangaId.removePrefix("mf_").substringBefore("?").trim('/')
+        if (slug.isBlank()) return emptyList()
+        val extractJs = """
+            JSON.stringify([...document.querySelectorAll('a.chapter__num')].map(a => ({
+                href: a.getAttribute('href') || '',
+                label: a.querySelector('.chapter__label')?.textContent?.trim() || a.textContent.trim(),
+                flag: a.querySelector('img.flag')?.getAttribute('src') || ''
+            })))
+        """.trimIndent()
+        val raw = evalMangaFireDom(
+            url = "$baseUrl/title/$slug",
+            readyExpr = "document.querySelectorAll('a.chapter__num').length > 0",
+            extractExpr = extractJs
+        ) ?: return emptyList()
+        return try {
+            val arr = JSONArray(raw)
+            val all = mutableListOf<Pair<Boolean, MangaChapter>>()
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val href = obj.optString("href").trim()
+                val chPath = href.removePrefix("/").trim('/')
+                if (chPath.isBlank() || !chPath.contains("/chapter/")) continue
+                val label = obj.optString("label").trim()
+                val num = Regex("""[\d.]+""").find(label)?.value ?: "1"
+                val flag = obj.optString("flag").lowercase()
+                val isEn = flag.contains("/gb.") || flag.contains("/us.") || flag.isBlank()
+                all.add(
+                    isEn to MangaChapter(
+                        number = num,
+                        title = label.ifBlank { "Ch. $num" },
+                        chapterId = "mf_$chPath",
+                        url = "$baseUrl/$chPath",
+                        source = source.id
+                    )
+                )
+            }
+            val enOnly = all.filter { it.first }.map { it.second }.distinctBy { it.chapterId }
+            (enOnly.ifEmpty { all.map { it.second }.distinctBy { it.chapterId } })
+        } catch (e: Exception) {
+            Log.w("MangaFireRepo", "getChapters parse error: ${e.message}")
+            emptyList()
+        }
+    }
+
+    override suspend fun getPages(chapterId: String): List<String> {
+        val chPath = chapterId.removePrefix("mf_").trim('/')
+        if (chPath.isBlank()) return emptyList()
+        val ctx = com.nyyrox.aniverse.ZenkaiApplication.appContext ?: return emptyList()
+        return kotlinx.coroutines.withTimeoutOrNull(14_000L) {
+            withContext(Dispatchers.Main) {
+                kotlinx.coroutines.suspendCancellableCoroutine<List<String>> { cont ->
+                    val wv = android.webkit.WebView(ctx)
+                    var finished = false
+                    var attempts = 0
+                    val collected = linkedSetOf<String>()
+
+                    fun finish(pages: List<String>) {
+                        if (finished) return
+                        finished = true
+                        if (cont.isActive) cont.resumeWith(Result.success(pages))
+                        wv.post {
+                            wv.stopLoading()
+                            wv.destroy()
+                        }
+                    }
+
+                    wv.settings.javaScriptEnabled = true
+                    wv.settings.domStorageEnabled = true
+                    wv.settings.loadsImagesAutomatically = false
+                    wv.settings.blockNetworkImage = true
+                    wv.settings.userAgentString = userAgent
+
+                    var stableTicks = 0
+                    fun pollAndScroll() {
+                        if (finished || !cont.isActive) return
+                        attempts++
+                        val js = """
+                            (function() {
+                                const imgs = [...document.querySelectorAll('img.reader-page__image')].map(i => i.getAttribute('src') || '').filter(u => u.startsWith('http'));
+                                window.scrollBy(0, Math.max(window.innerHeight * 2, 1600));
+                                const el = document.querySelector('.reader-pages, main, .reader');
+                                if (el && el.scrollTop !== undefined) el.scrollTop += 1600;
+                                return JSON.stringify(imgs);
+                            })()
+                        """.trimIndent()
+                        wv.evaluateJavascript(js) { raw ->
+                            if (finished) return@evaluateJavascript
+                            val prevSize = collected.size
+                            try {
+                                val str = org.json.JSONTokener(raw).nextValue() as? String
+                                if (!str.isNullOrBlank()) {
+                                    val arr = JSONArray(str)
+                                    for (i in 0 until arr.length()) {
+                                        val u = arr.optString(i).trim()
+                                        if (u.startsWith("http")) collected.add(u)
+                                    }
+                                }
+                            } catch (_: Exception) { }
+
+                            if (collected.isNotEmpty() && collected.size == prevSize) {
+                                stableTicks++
+                            } else {
+                                stableTicks = 0
+                            }
+
+                            if ((collected.isNotEmpty() && stableTicks >= 4) || attempts >= 28) {
+                                finish(collected.toList())
+                            } else {
+                                wv.postDelayed({ pollAndScroll() }, 350L)
+                            }
+                        }
+                    }
+
+                    wv.webViewClient = object : android.webkit.WebViewClient() {
+                        override fun onPageFinished(view: android.webkit.WebView?, pageUrl: String?) {
+                            if (!finished) {
+                                wv.postDelayed({ pollAndScroll() }, 500L)
+                            }
+                        }
+                    }
+
+                    cont.invokeOnCancellation {
+                        finished = true
+                        wv.post {
+                            wv.stopLoading()
+                            wv.destroy()
+                        }
+                    }
+                    wv.loadUrl("$baseUrl/$chPath")
+                }
+            }
+        } ?: emptyList()
     }
 }

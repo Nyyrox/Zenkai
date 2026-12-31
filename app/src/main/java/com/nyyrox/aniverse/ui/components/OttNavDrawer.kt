@@ -96,7 +96,7 @@ import com.styropyr0.prismal.shapes.PrismalRoundedRectangle
 import com.styropyr0.prismal.sources.emptyGlassSource
 import kotlin.math.roundToInt
 
-private const val DISCORD_INVITE_URL = "https://discord.gg/kHxHzZtH7"
+private const val DISCORD_INVITE_URL = "https://discord.gg/VXPfuDn3Qk"
 private const val TELEGRAM_URL = "https://t.me/StreamverseOfc"
 
 

@@ -90,19 +90,30 @@ fun CinePauseAdvisoryOverlay(
 ) {
     // ── Auto-fetch TMDB show/movie logo PNG + episode name/overview (cached in TmdbRepository) ──
     val treatAsMovie = isMovie || (anilistId == null && season <= 0 && episode <= 0)
-    var resolvedLogoUrl by remember(title, anilistId, logoUrl, treatAsMovie) { mutableStateOf(logoUrl) }
+    val normalizedLogoProp = remember(logoUrl) {
+        val raw = logoUrl?.trim().orEmpty()
+        when {
+            raw.isBlank() || raw.equals("null", ignoreCase = true) -> null
+            raw.startsWith("http", ignoreCase = true) -> raw
+            raw.startsWith("/") -> "https://image.tmdb.org/t/p/w500$raw"
+            else -> "https://image.tmdb.org/t/p/w500/$raw"
+        }
+    }
+    var resolvedLogoUrl by remember(title, anilistId, normalizedLogoProp, treatAsMovie) { mutableStateOf(normalizedLogoProp) }
     var resolvedEpTitle by remember(title, season, episode, episodeTitle, treatAsMovie) {
         mutableStateOf(if (treatAsMovie) episodeTitle else episodeTitle)
     }
     var resolvedOverview by remember(title, season, episode, episodeDescription, treatAsMovie) { mutableStateOf(episodeDescription) }
-    LaunchedEffect(title, anilistId, season, episode, logoUrl, episodeDescription, treatAsMovie) {
+    LaunchedEffect(title, anilistId, season, episode, normalizedLogoProp, episodeDescription, year, treatAsMovie) {
         if (title.isBlank()) return@LaunchedEffect
         if (resolvedLogoUrl.isNullOrBlank()) {
             val primaryFormat = if (treatAsMovie) "MOVIE" else "TV"
+            val parsedYear = year?.trim()?.take(4)?.toIntOrNull()
             val art = runCatching {
                 com.nyyrox.aniverse.data.tmdb.TmdbRepository.getArtwork(
                     anilistId = anilistId ?: 0,
                     title = title,
+                    year = parsedYear,
                     format = primaryFormat
                 )
             }.getOrNull()?.takeIf { !it.logoUrl.isNullOrBlank() }
@@ -110,6 +121,7 @@ fun CinePauseAdvisoryOverlay(
                     com.nyyrox.aniverse.data.tmdb.TmdbRepository.getArtwork(
                         anilistId = anilistId ?: 0,
                         title = title,
+                        year = parsedYear,
                         format = null
                     )
                 }.getOrNull()

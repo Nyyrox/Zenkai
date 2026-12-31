@@ -403,7 +403,7 @@ fun PlayerScreen(
             extMatch ?: tmdbMatch ?: directMatch ?: if (isAcdnMapped) {
                 com.nyyrox.aniverse.data.Provider("animesalt-direct-dub", "ACDN", "https://animesalt.cx", "Multi-Audio", isDirectStream = true, isMultiAudio = true)
             } else {
-                com.nyyrox.aniverse.data.Provider(if (initialIsDub) "flixcloud-dub" else "flixcloud-sub", "FlixCloud", "https://reanime.to", "HD", isDirectStream = true)
+                com.nyyrox.aniverse.data.Provider(if (initialIsDub) "flixcloud-dub" else "flixcloud-sub", "FlixCloud 1", "https://reanime.to", "HD", isDirectStream = true)
             }
         )
     }
@@ -437,9 +437,10 @@ fun PlayerScreen(
     var isSniffingStream by remember(anime.id) { mutableStateOf(false) }
 
     var availableDirectServers by remember(anime.id, currentEpisode, isDubSelected) {
-        mutableStateOf(
-            com.nyyrox.aniverse.data.extractor.DirectStreamResolver.getDefaultDirectProviders(if (isDubSelected) "dub" else "sub", anime.id)
-        )
+        mutableStateOf<List<com.nyyrox.aniverse.data.Provider>>(emptyList())
+    }
+    var isProbingAnimeServers by remember(anime.id, currentEpisode, isDubSelected) {
+        mutableStateOf(true)
     }
 
 
@@ -601,20 +602,36 @@ fun PlayerScreen(
     var animeManualError by remember { mutableStateOf<String?>(null) }
 
     val canSearchCurrentAnimeSource = remember(currentProvider.id) {
-        com.nyyrox.aniverse.data.config.ZenkaiPluginManager.findInstalledByServerId(currentProvider.id) != null ||
-            com.nyyrox.aniverse.data.movie.MovieRepository.isTmdbDirectServerId(currentProvider.id)
+        !currentProvider.id.equals("downloaded_offline", ignoreCase = true)
     }
 
     suspend fun searchCurrentAnimeSource(rawQuery: String): List<com.nyyrox.aniverse.data.movie.MovieManualCandidate> {
         val q = rawQuery.trim()
         if (q.length < 2) return emptyList()
-        val mediaType = if (anime.format?.equals("MOVIE", ignoreCase = true) == true) "movie" else "tv"
+        val isTmdbOrExt = com.nyyrox.aniverse.data.config.ZenkaiPluginManager.findInstalledByServerId(currentProvider.id) != null ||
+            com.nyyrox.aniverse.data.movie.MovieRepository.isTmdbDirectServerId(currentProvider.id)
+        if (isTmdbOrExt) {
+            val mediaType = if (anime.format?.equals("MOVIE", ignoreCase = true) == true) "movie" else "tv"
+            return runCatching {
+                com.nyyrox.aniverse.data.movie.MovieRepository.searchManualCandidates(
+                    serverId = currentProvider.id,
+                    query = q,
+                    type = mediaType
+                )
+            }.getOrDefault(emptyList())
+        }
         return runCatching {
-            com.nyyrox.aniverse.data.movie.MovieRepository.searchManualCandidates(
-                serverId = currentProvider.id,
-                query = q,
-                type = mediaType
-            )
+            com.nyyrox.aniverse.data.AniListRepository().searchAnime(q).take(15).map { hit ->
+                com.nyyrox.aniverse.data.movie.MovieManualCandidate(
+                    id = hit.id.toString(),
+                    title = hit.displayTitle,
+                    url = "",
+                    year = hit.seasonYear,
+                    type = if (hit.isMovie) "movie" else "tv",
+                    posterUrl = hit.cover,
+                    sourceServerId = currentProvider.id
+                )
+            }
         }.getOrDefault(emptyList())
     }
 
@@ -622,6 +639,44 @@ fun PlayerScreen(
         showAnimeManualSearchDialog = false
         val srvId = currentProvider.id
         val srvLabel = currentProvider.name
+        val isTmdbOrExt = com.nyyrox.aniverse.data.config.ZenkaiPluginManager.findInstalledByServerId(srvId) != null ||
+            com.nyyrox.aniverse.data.movie.MovieRepository.isTmdbDirectServerId(srvId)
+        if (!isTmdbOrExt) {
+            val matchedAniId = cand.id.toIntOrNull()
+            if (matchedAniId != null && matchedAniId > 0) {
+                isDirectStreamLoading = true
+                directStreamFailed = false
+                coroutineScope.launch {
+                    try {
+                        val res = com.nyyrox.aniverse.data.extractor.DirectStreamResolver.resolvePriorityStream(
+                            anilistId = matchedAniId,
+                            episode = currentEpisode,
+                            isDub = isDubSelected,
+                            animeTitle = cand.title,
+                            preferredServer = currentServerType
+                        )
+                        if (res != null && res.result.streamUrl.isNotBlank()) {
+                            currentServerType = res.serverType
+                            currentProvider = res.provider
+                            directStreamResult = res.result
+                            directStreamFailed = false
+                        } else {
+                            directStreamFailed = true
+                            android.widget.Toast.makeText(
+                                context,
+                                "No playable links for \"${cand.title}\" on $srvLabel",
+                                android.widget.Toast.LENGTH_SHORT
+                            ).show()
+                        }
+                    } catch (_: Exception) {
+                        directStreamFailed = true
+                    } finally {
+                        isDirectStreamLoading = false
+                    }
+                }
+                return
+            }
+        }
         pinnedAnimeCandidate = cand.copy(sourceServerId = cand.sourceServerId.ifBlank { srvId })
         isDirectStreamLoading = true
         directStreamFailed = false
@@ -680,6 +735,7 @@ fun PlayerScreen(
     }
 
     LaunchedEffect(anime.id, currentEpisode, isDubSelected, streamReloadNonce) {
+        isProbingAnimeServers = true
         try {
             val serversMap = com.nyyrox.aniverse.data.extractor.ZenkaiBackendResolver.getAvailableServers(
                 anilistId = anime.id,
@@ -700,7 +756,13 @@ fun PlayerScreen(
                 val audioKey = if (isDubSelected) "dub" else "sub"
                 val valid = serversMap.filter { (_, info) ->
                     if (isDubSelected) info.dub else info.sub
-                }.keys
+                }.keys.toMutableList()
+                if (valid.any { it.equals("flixcloud", ignoreCase = true) } &&
+                    valid.none { it.equals("flixcloud-2", ignoreCase = true) }
+                ) {
+                    val idx = valid.indexOfFirst { it.equals("flixcloud", ignoreCase = true) }
+                    valid.add(idx + 1, "flixcloud-2")
+                }
 
                 val filtered = valid.mapNotNull { key ->
                     com.nyyrox.aniverse.data.extractor.DirectStreamResolver.createProviderForDirectKey(
@@ -719,6 +781,8 @@ fun PlayerScreen(
                     animeTitle = anime.title
                 )
                 audioAvailability = avail
+                val audioKey = if (isDubSelected) "dub" else "sub"
+                availableDirectServers = com.nyyrox.aniverse.data.extractor.DirectStreamResolver.getDefaultDirectProviders(audioKey, anime.id)
             }
 
             if (partyController?.isPartyGuest != true && !audioAvailability.hasDub && isDubSelected) {
@@ -729,13 +793,17 @@ fun PlayerScreen(
                     android.widget.Toast.LENGTH_SHORT
                 ).show()
             }
-        } catch (_: Exception) {}
+        } catch (_: Exception) {
+        } finally {
+            isProbingAnimeServers = false
+        }
     }
 
     fun switchToNextServer() {
         val nextServer = when (currentServerType) {
             com.nyyrox.aniverse.data.extractor.ServerType.ACDN -> com.nyyrox.aniverse.data.extractor.ServerType.FLIXCLOUD
-            com.nyyrox.aniverse.data.extractor.ServerType.FLIXCLOUD -> com.nyyrox.aniverse.data.extractor.ServerType.VIDSTREAM
+            com.nyyrox.aniverse.data.extractor.ServerType.FLIXCLOUD -> com.nyyrox.aniverse.data.extractor.ServerType.FLIXCLOUD_2
+            com.nyyrox.aniverse.data.extractor.ServerType.FLIXCLOUD_2 -> com.nyyrox.aniverse.data.extractor.ServerType.VIDSTREAM
             com.nyyrox.aniverse.data.extractor.ServerType.VIDSTREAM -> com.nyyrox.aniverse.data.extractor.ServerType.MEGAPLAY
             com.nyyrox.aniverse.data.extractor.ServerType.MEGAPLAY -> if (isAcdnMapped) com.nyyrox.aniverse.data.extractor.ServerType.ACDN else com.nyyrox.aniverse.data.extractor.ServerType.FLIXCLOUD
             null -> com.nyyrox.aniverse.data.extractor.ServerType.FLIXCLOUD
@@ -877,6 +945,7 @@ fun PlayerScreen(
 
     fun resolveServerTypeForKey(canon: String): com.nyyrox.aniverse.data.extractor.ServerType? = when {
         canon.contains("acdn") || canon.contains("salt") -> com.nyyrox.aniverse.data.extractor.ServerType.ACDN
+        canon.contains("flixcloud-2") || canon.contains("flixcloud2") || canon.contains("flixcloud 2") -> com.nyyrox.aniverse.data.extractor.ServerType.FLIXCLOUD_2
         canon.contains("flixcloud") || canon.contains("reanime") || canon == "hd-1" -> com.nyyrox.aniverse.data.extractor.ServerType.FLIXCLOUD
         canon.contains("vidstream") || canon == "hd-3" -> com.nyyrox.aniverse.data.extractor.ServerType.VIDSTREAM
         canon.contains("megaplay") || canon.contains("anikoto") || canon == "hd-2" -> com.nyyrox.aniverse.data.extractor.ServerType.MEGAPLAY
@@ -937,7 +1006,8 @@ fun PlayerScreen(
         for (prov in availableDirectServers) {
             if (prov.name.equals("ACDN", ignoreCase = true)) continue
             val canonKey = com.nyyrox.aniverse.party.WatchPartyController.canonicalServerKey(prov.id)
-            if (canonKey.isNotBlank() && !com.nyyrox.aniverse.data.config.ZenkaiPluginManager.isPluginEnabled(canonKey)) continue
+            val pluginKey = if (canonKey == "flixcloud-2") "flixcloud" else canonKey
+            if (pluginKey.isNotBlank() && !com.nyyrox.aniverse.data.config.ZenkaiPluginManager.isPluginEnabled(pluginKey)) continue
             val matchingDirect = fromDirect.find { it.serverId == prov.id || it.serverName.equals(prov.name, ignoreCase = true) }
             val sUrl = if (directStreamResult?.serverName.equals(prov.name, ignoreCase = true)) {
                 directStreamResult?.streamUrl.orEmpty()
@@ -2082,7 +2152,8 @@ fun PlayerScreen(
                             } else {
                                 val nextServer = when (currentServerType) {
                                     com.nyyrox.aniverse.data.extractor.ServerType.ACDN -> com.nyyrox.aniverse.data.extractor.ServerType.FLIXCLOUD
-                                    com.nyyrox.aniverse.data.extractor.ServerType.FLIXCLOUD -> com.nyyrox.aniverse.data.extractor.ServerType.VIDSTREAM
+                                    com.nyyrox.aniverse.data.extractor.ServerType.FLIXCLOUD -> com.nyyrox.aniverse.data.extractor.ServerType.FLIXCLOUD_2
+                                    com.nyyrox.aniverse.data.extractor.ServerType.FLIXCLOUD_2 -> com.nyyrox.aniverse.data.extractor.ServerType.VIDSTREAM
                                     com.nyyrox.aniverse.data.extractor.ServerType.VIDSTREAM -> com.nyyrox.aniverse.data.extractor.ServerType.MEGAPLAY
                                     com.nyyrox.aniverse.data.extractor.ServerType.MEGAPLAY -> null
                                     null -> null
@@ -2223,6 +2294,9 @@ fun PlayerScreen(
                                     sizeLabel = sizeText,
                                     sizeBytes = s.size
                                 )
+                            }.distinctBy { opt ->
+                                opt.resolutionNum?.takeIf { it > 0 }?.toString()
+                                    ?: opt.id.replace(Regex("#\\d+$"), "").trim().lowercase()
                             }
                         },
                         isAutoQuality = if (tmdbMovieResult != null) isAutoTmdbQuality else true,
@@ -2440,7 +2514,11 @@ fun PlayerScreen(
                                     modifier = Modifier.size(14.dp)
                                 )
                                 Text(
-                                    text = if (isPlayingOffline) "Downloaded" else currentProvider.name,
+                                    text = when {
+                                        isPlayingOffline -> "Downloaded"
+                                        isProbingAnimeServers && availableDirectServers.isEmpty() && directStreamResult == null -> "Loading servers..."
+                                        else -> currentProvider.name
+                                    },
                                     fontSize = 12.5.sp,
                                     fontWeight = FontWeight.SemiBold,
                                     color = Color.White,

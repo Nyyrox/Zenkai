@@ -18,6 +18,8 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -25,8 +27,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
@@ -211,6 +215,73 @@ private fun ZenkaiSettingsHub(
         return
     }
 
+    val activeWorld by com.nyyrox.aniverse.data.config.ZenkaiPluginManager.activeWorldMode.collectAsState()
+    val extensionOnly by com.nyyrox.aniverse.data.config.ZenkaiPluginManager.extensionOnlyMode.collectAsState()
+    val ctx = LocalContext.current
+
+    if (query.isBlank()) {
+        val currentLang = com.nyyrox.aniverse.util.ZenkaiLocaleManager.currentLanguageCode
+        val activeOpt = com.nyyrox.aniverse.util.ZenkaiLocaleManager.supportedLanguages
+            .firstOrNull { it.code == currentLang }
+            ?: com.nyyrox.aniverse.util.ZenkaiLocaleManager.supportedLanguages.first()
+        var showQuickLang by remember { mutableStateOf(false) }
+        ZkGroup(Modifier.zkEnter(1)) {
+            ZkRow(
+                icon = Icons.Default.Language,
+                title = "App language",
+                subtitle = "${activeOpt.nativeName} · ${activeOpt.englishName}",
+                onClick = { showQuickLang = true },
+            )
+            ZkRow(
+                icon = Icons.Default.Extension,
+                title = "Extension-Only Mode",
+                subtitle = if (extensionOnly) "ON · Using installed extensions only" else "OFF · Built-in sources + extensions",
+                onClick = {
+                    com.nyyrox.aniverse.data.config.ZenkaiPluginManager.setExtensionOnlyMode(ctx, !extensionOnly)
+                },
+            )
+        }
+        if (showQuickLang) {
+            AlertDialog(
+                onDismissRequest = { showQuickLang = false },
+                containerColor = androidx.compose.ui.graphics.Color(0xFF101014),
+                titleContentColor = androidx.compose.ui.graphics.Color.White,
+                textContentColor = androidx.compose.ui.graphics.Color(0xCCFFFFFF),
+                title = { Text("Choose App Language", fontWeight = FontWeight.Bold, fontSize = 17.sp) },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        com.nyyrox.aniverse.util.ZenkaiLocaleManager.supportedLanguages.forEach { opt ->
+                            val selected = opt.code == currentLang
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(if (selected) androidx.compose.ui.graphics.Color(0x1EFFFFFF) else androidx.compose.ui.graphics.Color(0xFF0A0A0E))
+                                    .border(1.dp, if (selected) androidx.compose.ui.graphics.Color(0xAAFFFFFF) else androidx.compose.ui.graphics.Color(0x1AFFFFFF), RoundedCornerShape(12.dp))
+                                    .clickable {
+                                        showQuickLang = false
+                                        com.nyyrox.aniverse.util.ZenkaiLocaleManager.setLanguage(ctx, opt.code)
+                                    }
+                                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Column {
+                                    Text(opt.nativeName, color = androidx.compose.ui.graphics.Color.White, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                                    Text(opt.englishName, color = androidx.compose.ui.graphics.Color(0x99FFFFFF), fontSize = 12.sp)
+                                }
+                                if (selected) {
+                                    Icon(Icons.Default.Check, null, tint = androidx.compose.ui.graphics.Color.White, modifier = Modifier.size(18.dp))
+                                }
+                            }
+                        }
+                    }
+                },
+                confirmButton = { TextButton(onClick = { showQuickLang = false }) { Text("Close", color = androidx.compose.ui.graphics.Color.White) } },
+            )
+        }
+    }
+
     ZenkaiSettingsSection("Your library", listOf(library, files, airing, wrapped), 2)
     ZenkaiSettingsSection("Social", listOf(party, lounge, messages, assistant), 3)
     ZenkaiSettingsSection("Rewards and style", listOf(ascension, wallet, threads), 4)
@@ -282,17 +353,91 @@ private fun ZenkaiFeedbackAndMotionGroup(modifier: Modifier = Modifier) {
 private fun ZenkaiAppearancePage(vm: MainViewModel) {
     val ctx = LocalContext.current
     val currentLang = com.nyyrox.aniverse.util.ZenkaiLocaleManager.currentLanguageCode
+    val activeOption = com.nyyrox.aniverse.util.ZenkaiLocaleManager.supportedLanguages
+        .firstOrNull { it.code == currentLang }
+        ?: com.nyyrox.aniverse.util.ZenkaiLocaleManager.supportedLanguages.first()
+    var showLanguageDialog by remember { mutableStateOf(false) }
+
     ZkSectionTitle("App language", Modifier.zkEnter(0))
     ZkGroup(Modifier.zkEnter(0)) {
-        ZkChoiceRow(
-            Icons.Default.Language,
-            "Language",
-            "Locally installed in-app languages",
-            com.nyyrox.aniverse.util.ZenkaiLocaleManager.supportedLanguages.map { it.code to it.nativeName },
-            currentLang,
-        ) { code ->
-            com.nyyrox.aniverse.util.ZenkaiLocaleManager.setLanguage(ctx, code)
-        }
+        ZkRow(
+            icon = Icons.Default.Language,
+            title = "Language",
+            subtitle = "${activeOption.nativeName} · ${activeOption.englishName}",
+            onClick = { showLanguageDialog = true },
+        )
+    }
+
+    if (showLanguageDialog) {
+        AlertDialog(
+            onDismissRequest = { showLanguageDialog = false },
+            containerColor = androidx.compose.ui.graphics.Color(0xFF101014),
+            titleContentColor = androidx.compose.ui.graphics.Color.White,
+            textContentColor = androidx.compose.ui.graphics.Color(0xCCFFFFFF),
+            title = {
+                Text(
+                    "Choose App Language",
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 17.sp,
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    com.nyyrox.aniverse.util.ZenkaiLocaleManager.supportedLanguages.forEach { opt ->
+                        val selected = opt.code == currentLang
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(
+                                    if (selected) androidx.compose.ui.graphics.Color(0x1EFFFFFF)
+                                    else androidx.compose.ui.graphics.Color(0xFF0A0A0E)
+                                )
+                                .border(
+                                    1.dp,
+                                    if (selected) androidx.compose.ui.graphics.Color(0xAAFFFFFF)
+                                    else androidx.compose.ui.graphics.Color(0x1AFFFFFF),
+                                    RoundedCornerShape(12.dp)
+                                )
+                                .clickable {
+                                    showLanguageDialog = false
+                                    com.nyyrox.aniverse.util.ZenkaiLocaleManager.setLanguage(ctx, opt.code)
+                                }
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    opt.nativeName,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 14.sp,
+                                    color = androidx.compose.ui.graphics.Color.White,
+                                )
+                                Text(
+                                    opt.englishName,
+                                    fontSize = 11.5.sp,
+                                    color = androidx.compose.ui.graphics.Color(0x88FFFFFF),
+                                )
+                            }
+                            if (selected) {
+                                Icon(
+                                    Icons.Default.Check,
+                                    contentDescription = null,
+                                    tint = androidx.compose.ui.graphics.Color.White,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showLanguageDialog = false }) {
+                    Text("Close", color = androidx.compose.ui.graphics.Color.White)
+                }
+            },
+        )
     }
     ZenkaiFeedbackAndMotionGroup(Modifier.zkEnter(1))
     ZkSectionTitle("Accent colours", Modifier.zkEnter(1))
@@ -483,7 +628,7 @@ private fun ZenkaiAboutPage(actions: ZenkaiSettingsActions) {
 
     ZkSectionTitle("Community", Modifier.zkEnter(2))
     ZkGroup(Modifier.zkEnter(3)) {
-        ZkRow(Icons.Default.Forum, "Discord", "Chat, watch parties and support", onClick = { openLink("https://discord.gg/ndKGCks6v") })
+        ZkRow(Icons.Default.Forum, "Discord", "Chat, watch parties and support", onClick = { openLink("https://discord.gg/VXPfuDn3Qk") })
         ZkRow(Icons.AutoMirrored.Filled.Send, "Telegram", "Announcements and releases", onClick = { openLink("https://t.me/StreamverseOfc") })
     }
 

@@ -46,7 +46,7 @@ object MovieBoxResolver {
     private const val CLIENT_BUILD_SALT = "03d4b741632d136bc23e2de4c6adcdb7712f1980b619c183221801730bbd0410oneroom"
     private const val MODERN_USER_AGENT = "com.community.oneroom/50020132 (Linux; U; Android 14; en_IN; Pixel 8; Build/UD1A.230803.041; Cronet/145.0.7582.0)"
     private const val WEB_USER_AGENT = "Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/138.0.0.0 Mobile Safari/537.36"
-    private const val NATIVE_API_BASE = "https://api3.aoneroom.com"
+    private const val NATIVE_API_BASE = "https://api6.aoneroom.com"
     private const val MOBILE_CONFIG_URL = "$NATIVE_API_BASE/wefeed-mobile-bff/app/config"
     private const val BOOTSTRAP_HOST = "https://apig.inmoviebox.com"
     private const val BOOTSTRAP_URL = "$BOOTSTRAP_HOST/wefeed-mobile-bff/tab/ranking-list?tabId=0&categoryType=4516404531735022304&page=1&perPage=1"
@@ -1307,7 +1307,7 @@ object MovieBoxResolver {
                     subPath: String = effectiveDetailPath,
                     collectStreams: Boolean = needWebStreams
                 ): MirrorFetch? =
-                    withTimeoutOrNull(9500L) {
+                    withTimeoutOrNull(5000L) {
                         runCatching {
                             val pageDomain = if (domain.contains("h5-api.aoneroom.com", ignoreCase = true)) H5_WEB_MIRROR_BASE else domain
                             val refPage = if (subPath.isNotBlank()) {
@@ -1390,9 +1390,11 @@ object MovieBoxResolver {
                 }
                 val mirrorJobs = if (primaryMirrors.any { it.streams.isNotEmpty() }) {
                     primaryMirrors
-                } else {
+                } else if (effectiveDetailPath.isNotBlank()) {
                     val backupMirror = queryMirror("https://movieboxonline.net", "/wefeed-h5api-bff/subject/play?subjectId=$playSubjectId&se=$querySe&ep=$queryEp&detailPath=$encPath", "https://movieboxonline.net/")
                     if (backupMirror != null) primaryMirrors + backupMirror else primaryMirrors
+                } else {
+                    primaryMirrors
                 }
 
                 val seenResCodecs = mutableSetOf<Pair<Int, String>>()
@@ -1409,7 +1411,19 @@ object MovieBoxResolver {
                     if (needWebStreams) {
                         for (rs in mf.streams) {
                             val keyPair = rs.resolutionNum to rs.codec
-                            if (seenUrls.contains(rs.url) || seenResCodecs.contains(keyPair)) continue
+                            if (seenUrls.contains(rs.url)) continue
+                            val existingIdx = rawStreams.indexOfFirst { it.resolutionNum == rs.resolutionNum && it.codec == rs.codec }
+                            if (existingIdx >= 0) {
+                                val existing = rawStreams[existingIdx]
+                                val betterDuration = rs.duration > existing.duration + 60.0
+                                val betterSize = rs.duration >= existing.duration - 5.0 && rs.size > existing.size && existing.duration in 1.0..960.0
+                                if (betterDuration || betterSize) {
+                                    seenUrls.add(rs.url)
+                                    rawStreams[existingIdx] = rs
+                                    if (!rs.referer.isNullOrBlank()) activeReferer = rs.referer
+                                }
+                                continue
+                            }
                             seenUrls.add(rs.url)
                             seenQualities.add(rs.resolutionNum)
                             seenResCodecs.add(keyPair)
@@ -1419,7 +1433,7 @@ object MovieBoxResolver {
                     }
                 }
 
-                if (rawStreams.isEmpty() && targetType == "tv" && season == 1) {
+                if (rawStreams.isEmpty() && targetType == "tv" && season == 1 && effectiveDetailPath.isNotBlank()) {
                     val se0Params = "subjectId=$playSubjectId&se=0&ep=$episode" +
                         if (encPath.isNotBlank()) "&detailPath=$encPath" else ""
                     val se0Mirrors = coroutineScope {
@@ -1507,7 +1521,8 @@ object MovieBoxResolver {
             }
         }
 
-        if (targetType == "tv" && rawStreams.isEmpty()) {
+        val hasPreviewOnlyStreams = rawStreams.isNotEmpty() && rawStreams.all { it.duration in 60.0..960.0 }
+        if (targetType == "tv" && (rawStreams.isEmpty() || hasPreviewOnlyStreams)) {
             // 3. Mobile Native CDN fallback (play-info/v2)
             try {
                 val nativeRes = apiRequest("GET", "/wefeed-mobile-bff/subject-api/play-info/v2?isVip=false&subjectId=$playSubjectId&se=$season&ep=$episode")
@@ -1547,20 +1562,21 @@ object MovieBoxResolver {
             }
         }
 
-        // Additional fallback: try play-info/v2?isVip=false, se=0 (for season 1), and download-info
-        if (rawStreams.isEmpty()) {
+        // Additional fallback: try play-info/v2, play-info, and download-info (including when H5 only returned 15-min preview)
+        val stillPreviewOnly = rawStreams.isNotEmpty() && rawStreams.all { it.duration in 60.0..960.0 }
+        if (rawStreams.isEmpty() || stillPreviewOnly) {
             val seList = if (targetType == "tv" && season == 1) listOf(1, 0) else listOf(if (targetType == "tv") season else 0)
             val epVal = if (targetType == "tv") episode else 0
             for (seTry in seList) {
-                if (rawStreams.isNotEmpty()) break
+                if (rawStreams.any { it.duration > 960.0 || it.duration <= 0.0 }) break
                 val endpoints = listOf(
+                    "/wefeed-mobile-bff/subject-api/download-info?subjectId=$playSubjectId&se=$seTry&ep=$epVal",
                     "/wefeed-mobile-bff/subject-api/play-info/v2?isVip=false&subjectId=$playSubjectId&se=$seTry&ep=$epVal",
-                    "/wefeed-mobile-bff/subject-api/play-info?subjectId=$playSubjectId&se=$seTry&ep=$epVal",
-                    "/wefeed-mobile-bff/subject-api/download-info?subjectId=$playSubjectId&se=$seTry&ep=$epVal"
+                    "/wefeed-mobile-bff/subject-api/play-info?subjectId=$playSubjectId&se=$seTry&ep=$epVal"
                 )
                 for (epUrl in endpoints) {
                     if (seTry == season && epUrl.contains("/play-info?")) continue
-                    if (rawStreams.isNotEmpty()) break
+                    if (rawStreams.any { it.duration > 960.0 || it.duration <= 0.0 }) break
                     try {
                         val nativeRes = apiRequest("GET", epUrl)
                         val nativeData = nativeRes.optJSONObject("data")

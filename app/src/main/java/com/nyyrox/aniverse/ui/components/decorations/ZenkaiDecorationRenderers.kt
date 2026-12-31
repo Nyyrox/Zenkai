@@ -401,7 +401,7 @@ private val LOOKS = TextEffectStyle.values().associateWith(::lookOf)
 
 /** Frame time, read only while drawing (no recomposition). Stays at 0 when system animations are off. */
 @Composable
-private fun rememberClock(): LongState {
+internal fun rememberClock(): LongState {
     val time = remember { mutableLongStateOf(0L) }
     LaunchedEffect(Unit) {
         if (coroutineContext[MotionDurationScale]?.scaleFactor == 0f) return@LaunchedEffect
@@ -553,7 +553,7 @@ private fun DrawScope.drawEffect(style: TextEffectStyle, layout: TextLayoutResul
 }
 
 /** Per-letter boxes (grapheme clusters, so emoji stay whole). Empty = animate as one block. */
-private fun glyphsOf(layout: TextLayoutResult): List<Rect> {
+internal fun glyphsOf(layout: TextLayoutResult): List<Rect> {
     val text = layout.layoutInput.text.text
     // Joined scripts (Arabic, Devanagari, Thai...) and truncated text must not be sliced.
     if (layout.hasVisualOverflow || text.any { it.code in 0x0590..0x109F }) return emptyList()
@@ -820,6 +820,7 @@ fun TextEffectRenderer(
     overflow: TextOverflow = TextOverflow.Ellipsis
 ) {
     val shown = remember(text, fontId) { if (com.nyyrox.aniverse.data.ascension.resolveFontUppercase(fontId)) text.uppercase() else text }
+    val coinFx = remember(effectId) { CoinEffect.find(effectId) }
     val effect = remember(effectId) { effectId?.let { ZenkaiDecorationCatalog.findById(it) }?.textEffectTheme?.effectStyle }
     val base = TextStyle(
         fontSize = fontSize,
@@ -828,6 +829,31 @@ fun TextEffectRenderer(
         letterSpacing = com.nyyrox.aniverse.data.ascension.resolveFontLetterSpacing(fontId),
         fontStyle = if (effect == TextEffectStyle.SYNTHWAVE) FontStyle.Italic else FontStyle.Normal,
     )
+
+    if (coinFx != null) {
+        CoinText(
+            fx = coinFx,
+            text = shown,
+            modifier = modifier,
+            style = base,
+            maxLines = maxLines,
+            overflow = overflow
+        )
+        return
+    }
+
+    val lvlFx = LevelEffect.find(effectId)
+    if (lvlFx != null) {
+        LevelEffectText(
+            fx = lvlFx,
+            text = shown,
+            modifier = modifier,
+            style = base,
+            maxLines = maxLines,
+            overflow = overflow
+        )
+        return
+    }
 
     if (effect != null) {
         val tint = if (effect != TextEffectStyle.RGB_GLITCH) null

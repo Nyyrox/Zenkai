@@ -146,6 +146,7 @@ object StreamProxyServer {
 
     private var serverSocket: ServerSocket? = null
     private val threadPool = Executors.newCachedThreadPool()
+    private val safeHostCache = java.util.concurrent.ConcurrentHashMap<String, Pair<Boolean, Long>>()
 
     @Volatile
     private var watchdogStarted = false
@@ -780,11 +781,18 @@ object StreamProxyServer {
             if (o1 == 192 && o2 == 168) return false
             if (o1 == 100 && o2 in 64..127) return false
         }
+        val cached = safeHostCache[host]
+        val now = System.currentTimeMillis()
+        if (cached != null && now - cached.second < 5 * 60 * 1000L) {
+            return cached.first
+        }
         return try {
             val resolved = InetAddress.getAllByName(host)
-            resolved.none { addr ->
+            val ok = resolved.none { addr ->
                 addr.isAnyLocalAddress || addr.isLoopbackAddress || addr.isLinkLocalAddress || addr.isSiteLocalAddress || addr.isMulticastAddress
             }
+            safeHostCache[host] = ok to now
+            ok
         } catch (_: Exception) {
             false
         }
@@ -823,7 +831,6 @@ object StreamProxyServer {
             if (headersJson.isNotEmpty()) append("&headers=").append(headersJson)
         }
         val segmentExtra = buildString {
-            append("&is_hls=1")
             if (castMode) append("&cast=1")
             append("&is_segment=1")
             if (headersJson.isNotEmpty()) append("&headers=").append(headersJson)
@@ -1439,6 +1446,7 @@ object StreamProxyServer {
                 val title = anime?.title.orEmpty()
                 val srvType = when {
                     server.contains("acdn", true) || server.contains("salt", true) -> ServerType.ACDN
+                    server.contains("flixcloud-2", true) || server.contains("flixcloud 2", true) || server.contains("flixcloud2", true) -> ServerType.FLIXCLOUD_2
                     server.contains("flix", true) -> ServerType.FLIXCLOUD
                     server.contains("vidstream", true) -> ServerType.VIDSTREAM
                     server.contains("mega", true) -> ServerType.MEGAPLAY
@@ -1977,13 +1985,14 @@ object StreamProxyServer {
         val lowUrl = targetUrl.lowercase(Locale.US)
         val cleanNoQuery = lowUrl.substringBefore("?")
         val isSegment = headerIgnoreCase(headers, "X-Is-Segment") == "1"
-        val isM3u8 = !convertSrtToVtt && !isSegment && (headerIgnoreCase(headers, "X-Is-Hls") == "1" ||
-                lowUrl.contains(".m3u8") || lowUrl.contains("/hls-proxy") || lowUrl.contains("/m3u8-proxy") ||
+        val explicitHls = headerIgnoreCase(headers, "X-Is-Hls") == "1"
+        val isM3u8 = !convertSrtToVtt && !isSegment && (explicitHls ||
+                ((lowUrl.contains(".m3u8") || lowUrl.contains("/hls-proxy") || lowUrl.contains("/m3u8-proxy") ||
                 lowUrl.contains("type=m3u8") || lowUrl.contains("format=m3u8") || lowUrl.contains("parse-flixcloud")) &&
                 !cleanNoQuery.endsWith(".mp4") && !cleanNoQuery.endsWith(".ts") && !cleanNoQuery.endsWith(".mkv") && !cleanNoQuery.endsWith(".webm") &&
                 !cleanNoQuery.endsWith(".mpd") && !cleanNoQuery.endsWith(".m4s") &&
                 !cleanNoQuery.endsWith(".jpg") && !cleanNoQuery.endsWith(".jpeg") && !cleanNoQuery.endsWith(".png") && !cleanNoQuery.endsWith(".webp") &&
-                !cleanNoQuery.endsWith(".key") && !cleanNoQuery.endsWith(".bin") && !cleanNoQuery.endsWith(".vtt") && !cleanNoQuery.endsWith(".srt")
+                !cleanNoQuery.endsWith(".key") && !cleanNoQuery.endsWith(".bin") && !cleanNoQuery.endsWith(".vtt") && !cleanNoQuery.endsWith(".srt")))
 
         if (isM3u8 && method != "HEAD") {
             proxyM3u8Playlist(targetUrl, headers, proxyBaseOrigin, castMode, output)
@@ -2019,16 +2028,35 @@ object StreamProxyServer {
                 return
             }
 
+            val flixPk = headerIgnoreCase(headers, "X-Flix-Pk").orEmpty().trim()
+            val isM3u8Url = targetUrl.contains(".m3u8", ignoreCase = true)
             val peeked = runCatching { resp.peekBody(256).string().removePrefix("\uFEFF").trimStart() }.getOrNull().orEmpty()
-            if (!peeked.startsWith("#EXTM3U") && !peeked.contains("#EXT-X-")) {
+            if (!peeked.startsWith("#EXTM3U") && !peeked.contains("#EXT-X-") && (!isM3u8Url || flixPk.isBlank())) {
                 resp.close()
                 proxyMediaStream(targetUrl, headers, null, "GET", proxyBaseOrigin, false, castMode, null, output)
                 return
             }
 
             val finalUrl = resp.request.url.toString()
-            val rawText = resp.body.string()
+            var rawText = resp.body.string()
             resp.close()
+
+            if (!rawText.removePrefix("\uFEFF").trimStart().startsWith("#EXTM3U") && flixPk.isNotBlank()) {
+                val decoded = runCatching {
+                    val keyBytes = android.util.Base64.decode(flixPk, android.util.Base64.DEFAULT)
+                    val encBytes = android.util.Base64.decode(rawText.trim(), android.util.Base64.DEFAULT)
+                    if (keyBytes.isNotEmpty() && encBytes.isNotEmpty()) {
+                        val out = ByteArray(encBytes.size)
+                        for (i in encBytes.indices) {
+                            out[i] = (encBytes[i].toInt() xor keyBytes[i % keyBytes.size].toInt()).toByte()
+                        }
+                        String(out, Charsets.UTF_8)
+                    } else null
+                }.getOrNull()
+                if (!decoded.isNullOrBlank() && (decoded.trimStart().startsWith("#EXTM3U") || decoded.contains("#EXT-X-"))) {
+                    rawText = decoded
+                }
+            }
 
             val trimmedRaw = rawText.removePrefix("\uFEFF").trim()
             if (!trimmedRaw.startsWith("#EXTM3U") && !trimmedRaw.contains("#EXT-X-") && !trimmedRaw.contains("#EXTINF")) {
@@ -2102,7 +2130,8 @@ object StreamProxyServer {
             val cleanTarget = targetUrl.lowercase(Locale.US).substringBefore("?")
             val noMediaExt = !cleanTarget.endsWith(".mp4") && !cleanTarget.endsWith(".mkv") && !cleanTarget.endsWith(".ts") &&
                 !cleanTarget.endsWith(".m4s") && !cleanTarget.endsWith(".aac") && !cleanTarget.endsWith(".key") && !cleanTarget.endsWith(".bin")
-            val mightBeHlsPlaylist = !convertSrtToVtt && method != "HEAD" && noMediaExt && (
+            val isSegment = headerIgnoreCase(headers, "X-Is-Segment") == "1"
+            val mightBeHlsPlaylist = !isSegment && !convertSrtToVtt && method != "HEAD" && noMediaExt && (
                 upstreamType.contains("mpegurl") || upstreamType.contains("application/x-mpegurl") ||
                     headers["X-Is-Hls"] == "1" || upstreamType.contains("text/plain") ||
                     upstreamType.contains("application/octet-stream") || upstreamType.isBlank()

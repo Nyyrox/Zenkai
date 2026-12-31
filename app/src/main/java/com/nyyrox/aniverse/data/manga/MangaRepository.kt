@@ -23,12 +23,14 @@ object MangaRepository {
     val comicK = ComicKRepository()
     val manhua = ManhuaRepository(comicK)
     val asura = AsuraScansRepository()
+    val mangaFire = MangaFireRepository()
     val demonicScans = DemonicScansRepository()
     val weebCentral = WeebCentralRepository()
 
     val PREFERRED_SOURCE_ORDER = listOf(
         MangaSource.WEEBCENTRAL,
         MangaSource.DEMONIC_SCANS,
+        MangaSource.MANGAFIRE,
         MangaSource.COMICK,
         MangaSource.MANHUA,
         MangaSource.ASURA,
@@ -38,6 +40,7 @@ object MangaRepository {
     private val repositories = mapOf<MangaSource, IMangaSourceRepository>(
         MangaSource.WEEBCENTRAL to weebCentral,
         MangaSource.DEMONIC_SCANS to demonicScans,
+        MangaSource.MANGAFIRE to mangaFire,
         MangaSource.COMICK to comicK,
         MangaSource.MANHUA to manhua,
         MangaSource.ASURA to asura,
@@ -102,6 +105,7 @@ object MangaRepository {
             id.startsWith("ck_") -> MangaSource.COMICK
             id.startsWith("mh_") -> MangaSource.MANHUA
             id.startsWith("as_") -> MangaSource.ASURA
+            id.startsWith("mf_") -> MangaSource.MANGAFIRE
             id.startsWith("ds_") -> MangaSource.DEMONIC_SCANS
             id.startsWith("wc_") -> MangaSource.WEEBCENTRAL
             else -> _activeSource.value
@@ -112,7 +116,7 @@ object MangaRepository {
         val trimmed = id.trim()
         if (trimmed.startsWith("jsmanga:")) return trimmed
         val s = trimmed.substringBefore("?").substringBefore("#")
-        if (s.startsWith("md_") || s.startsWith("ck_") || s.startsWith("mh_") || s.startsWith("as_") || s.startsWith("ds_") || s.startsWith("wc_")) {
+        if (s.startsWith("md_") || s.startsWith("ck_") || s.startsWith("mh_") || s.startsWith("as_") || s.startsWith("mf_") || s.startsWith("ds_") || s.startsWith("wc_")) {
             return s
         }
         if (s.contains("/series/")) {
@@ -152,6 +156,9 @@ object MangaRepository {
                 return parts.drop(1).joinToString(" ").replace("-", " ").replace("_", " ").trim()
             }
         }
+        if (s.startsWith("mf_")) {
+            return s.removePrefix("mf_").substringBeforeLast(".").replace("-", " ").replace("_", " ").trim()
+        }
         if (s.startsWith("md_")) {
             return s.removePrefix("md_").replace("-", " ").replace("_", " ").trim()
         }
@@ -162,7 +169,7 @@ object MangaRepository {
         val trimmed = chapterId.trim()
         if (trimmed.startsWith("jsmanga:")) return trimmed
         val s = trimmed.substringBefore("?").substringBefore("#")
-        if (s.startsWith("md_") || s.startsWith("ck_") || s.startsWith("mh_") || s.startsWith("as_") || s.startsWith("ds_") || s.startsWith("wc_")) {
+        if (s.startsWith("md_") || s.startsWith("ck_") || s.startsWith("mh_") || s.startsWith("as_") || s.startsWith("mf_") || s.startsWith("ds_") || s.startsWith("wc_")) {
             return s
         }
         if (s.contains("/chapters/")) {
@@ -220,6 +227,71 @@ object MangaRepository {
             Log.w(TAG, "AniList search failed, falling back to ${activeSource.value}: ${e.message}")
         }
         currentRepo.search(query)
+    }
+
+    data class ExtensionMangaSourceMatch(
+        val pluginId: String,
+        val pluginName: String,
+        val iconUrl: String,
+        val matchedId: String,
+        val matchedTitle: String,
+        val chapterCount: Int,
+        val latestChapter: String?,
+        val chapters: List<MangaChapter>
+    )
+
+    suspend fun findExtensionMangaSourcesProgressive(
+        title: String,
+        altTitles: List<String> = emptyList(),
+        onMatchFound: (ExtensionMangaSourceMatch) -> Unit,
+        onProgress: (checked: Int, total: Int) -> Unit
+    ): List<ExtensionMangaSourceMatch> = withContext(Dispatchers.IO) {
+        val exts = com.nyyrox.aniverse.data.config.ZenkaiPluginManager.getInstalledMangaPlugins().filter { it.enabled }
+        if (exts.isEmpty()) {
+            onProgress(0, 0)
+            return@withContext emptyList()
+        }
+        val names = (listOf(title) + altTitles)
+            .map { it.trim() }
+            .filter { it.isNotBlank() && it.length >= 2 }
+            .distinct()
+        val variants = MangaTitleMatcher.searchVariants(names).ifEmpty { listOf(title.trim()) }
+        val checked = java.util.concurrent.atomic.AtomicInteger(0)
+        val out = java.util.Collections.synchronizedList(mutableListOf<ExtensionMangaSourceMatch>())
+        exts.map { ext ->
+            async {
+                var bestMatch: ExtensionMangaSourceMatch? = null
+                for (q in variants) {
+                    try {
+                        val results = com.nyyrox.aniverse.data.config.ZenkaiJsEngine.searchManga(ext, q)
+                        if (results.isNotEmpty()) {
+                            val ranked = results.sortedByDescending { MangaTitleMatcher.bestSimilarity(it.title, names) }
+                            val best = ranked.first()
+                            val loaded = com.nyyrox.aniverse.data.config.ZenkaiJsEngine.fetchMangaDetailAndChapters(ext, best.id)
+                            val chs = loaded?.second.orEmpty()
+                            bestMatch = ExtensionMangaSourceMatch(
+                                pluginId = ext.id,
+                                pluginName = ext.name,
+                                iconUrl = ext.iconUrl,
+                                matchedId = best.id,
+                                matchedTitle = best.title,
+                                chapterCount = chs.size,
+                                latestChapter = chs.lastOrNull()?.number ?: chs.firstOrNull()?.number,
+                                chapters = chs
+                            )
+                            break
+                        }
+                    } catch (_: Exception) {}
+                }
+                if (bestMatch != null) {
+                    out.add(bestMatch)
+                    withContext(Dispatchers.Main) { onMatchFound(bestMatch) }
+                }
+                val cur = checked.incrementAndGet()
+                withContext(Dispatchers.Main) { onProgress(cur, exts.size) }
+            }
+        }.awaitAll()
+        out.toList()
     }
 
     // ── 2.2 SOURCE AVAILABILITY & DIRECT CHAPTER FETCH ───────────────────────
@@ -441,13 +513,15 @@ object MangaRepository {
             return@withContext Triple(mangaId, null, emptyList())
         }
         val src = getSourceForId(mangaId)
+        val isMalPrefixed = mangaId.startsWith("mal_")
         val isNumericAniListId = mangaId.isNotBlank() && mangaId.all { it.isDigit() } && mangaId.length <= 8
         val aniId = if (isNumericAniListId) mangaId.toIntOrNull() else null
+        val safeTitleFallback = titleFallback?.trim()?.takeIf { it.isNotBlank() && !it.equals("null", ignoreCase = true) }
 
         // 1. Fetch AniList metadata
         val aniData: JSONObject? = try {
             aniListRepo.fetchMangaDetails(
-                title = titleFallback?.takeIf { !isNumericAniListId },
+                title = safeTitleFallback?.takeIf { !isNumericAniListId },
                 anilistId = aniId
             )
         } catch (_: Exception) {
@@ -523,7 +597,7 @@ object MangaRepository {
         var relAnimeTitle: String? = relAnime?.title
 
         // 2. Direct fetch if NOT purely numeric AniList ID and has recognized prefix
-        if (!isNumericAniListId && (mangaId.startsWith("md_") || mangaId.startsWith("ck_") || mangaId.startsWith("mh_") || mangaId.startsWith("as_") || mangaId.startsWith("ds_") || mangaId.startsWith("wc_"))) {
+        if (!isNumericAniListId && (mangaId.startsWith("md_") || mangaId.startsWith("ck_") || mangaId.startsWith("mh_") || mangaId.startsWith("as_") || mangaId.startsWith("mf_") || mangaId.startsWith("ds_") || mangaId.startsWith("wc_"))) {
             val repo = getRepoForSource(src)
             val infoDeferred = async { repo.getInfo(mangaId) }
             val chaptersDeferred = async { repo.getChapters(mangaId) }
@@ -631,10 +705,10 @@ object MangaRepository {
 
         // 3. Resolution via title or numeric AniList ID: quickly check default primary server first
         val searchTarget = aniTitle?.trim()
-            ?.ifBlank { null }
-            ?: titleFallback?.trim()?.ifBlank { null }
+            ?.takeIf { it.isNotBlank() && !it.equals("null", ignoreCase = true) }
+            ?: safeTitleFallback
             ?: extractSlugTitle(mangaId)
-            ?: mangaId.takeIf { !isNumericAniListId && it.length < 30 }
+            ?: mangaId.takeIf { !isNumericAniListId && !isMalPrefixed && it.length < 30 }
 
         if (!searchTarget.isNullOrBlank() && searchTarget.length >= 2) {
             val primarySource = _activeSource.value

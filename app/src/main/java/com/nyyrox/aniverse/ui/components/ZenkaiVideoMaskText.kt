@@ -191,7 +191,7 @@ fun ZenkaiVideoMaskText(
 fun ZenkaiCommunityRow(
     modifier: Modifier = Modifier,
     telegramUrl: String = "https://t.me/StreamverseOfc",
-    discordUrl: String = "https://discord.gg/kHxHzZtH7"
+    discordUrl: String = "https://discord.gg/VXPfuDn3Qk"
 ) {
     val context = LocalContext.current
 

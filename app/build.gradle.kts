@@ -17,8 +17,8 @@ android {
         applicationId = "com.nyyrox.aniverse"
         minSdk = 26
         targetSdk = 36
-        versionCode = 193
-        versionName = "1.8.2"
+        versionCode = 195
+        versionName = "1.8.4"
         setProperty("archivesBaseName", "ZENKAI")
     }
 

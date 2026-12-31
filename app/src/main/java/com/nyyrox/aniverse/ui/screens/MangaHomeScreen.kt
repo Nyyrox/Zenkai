@@ -478,7 +478,9 @@ private fun MangaHero(
                         text = "Read now",
                         fontSize = 14.sp,
                         fontWeight = FontWeight.Bold,
-                        color = Color.Black
+                        color = Color.Black,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
 
@@ -493,7 +495,7 @@ private fun MangaHero(
                         contentColor = Color.White
                     ),
                     contentPadding = PaddingValues(0.dp),
-                    modifier = Modifier.size(46.dp)
+                    modifier = Modifier.size(48.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Default.BookmarkBorder,
@@ -514,7 +516,7 @@ private fun MangaHero(
                         contentColor = Color.White
                     ),
                     contentPadding = PaddingValues(0.dp),
-                    modifier = Modifier.size(46.dp)
+                    modifier = Modifier.size(48.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Default.Info,

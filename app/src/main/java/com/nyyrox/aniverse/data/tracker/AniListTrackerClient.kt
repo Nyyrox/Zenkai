@@ -2,6 +2,8 @@
 
 import android.util.Log
 import com.nyyrox.aniverse.data.WatchlistItem
+import com.nyyrox.aniverse.data.manga.MangaBookmarkItem
+import com.nyyrox.aniverse.data.manga.MangaBookmarkType
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
@@ -228,6 +230,82 @@ object AniListTrackerClient {
                         releaseYear = releaseYear,
                         customTags = emptyList(),
                         addedAt = updatedAtMs,
+                        updatedAt = updatedAtMs
+                    )
+                )
+            }
+        }
+        items
+    }
+
+    suspend fun fetchUserMangaList(userId: Int, token: String? = null): List<MangaBookmarkItem> = withContext(Dispatchers.IO) {
+        val query = """
+            query (${'$'}userId: Int) {
+                MediaListCollection(userId: ${'$'}userId, type: MANGA) {
+                    lists {
+                        entries {
+                            status
+                            progress
+                            updatedAt
+                            media {
+                                id
+                                format
+                                title {
+                                    userPreferred
+                                    english
+                                    romaji
+                                }
+                                coverImage {
+                                    extraLarge
+                                    large
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        """.trimIndent()
+
+        val vars = JSONObject().apply { put("userId", userId) }
+        val json = executeGraphQL(query, vars, token)
+        val data = json.optJSONObject("data") ?: return@withContext emptyList()
+        val collection = data.optJSONObject("MediaListCollection") ?: return@withContext emptyList()
+        val lists = collection.optJSONArray("lists") ?: return@withContext emptyList()
+
+        val items = mutableListOf<MangaBookmarkItem>()
+        val seenIds = mutableSetOf<Int>()
+
+        for (i in 0 until lists.length()) {
+            val listObj = lists.optJSONObject(i) ?: continue
+            val entries = listObj.optJSONArray("entries") ?: continue
+            for (j in 0 until entries.length()) {
+                val entry = entries.optJSONObject(j) ?: continue
+                val media = entry.optJSONObject("media") ?: continue
+                val mangaId = media.optInt("id", 0)
+                if (mangaId <= 0 || !seenIds.add(mangaId)) continue
+
+                val titleObj = media.optJSONObject("title")
+                val title = titleObj?.optString("userPreferred")?.takeIf { it.isNotBlank() }
+                    ?: titleObj?.optString("english")?.takeIf { it.isNotBlank() }
+                    ?: titleObj?.optString("romaji")?.takeIf { it.isNotBlank() }
+                    ?: "Manga $mangaId"
+
+                val coverObj = media.optJSONObject("coverImage")
+                val cover = coverObj?.optString("extraLarge")?.takeIf { it.isNotBlank() }
+                    ?: coverObj?.optString("large")?.takeIf { it.isNotBlank() }
+                val progress = entry.optInt("progress", 0)
+                val updatedAtSec = entry.optLong("updatedAt", 0L)
+                val updatedAtMs = if (updatedAtSec > 0L) updatedAtSec * 1000L else System.currentTimeMillis()
+                val fmt = media.optString("format", "MANGA").ifBlank { "Manga" }
+
+                items.add(
+                    MangaBookmarkItem(
+                        mangaId = mangaId.toString(),
+                        title = title,
+                        poster = cover,
+                        type = fmt,
+                        bookmarkType = MangaBookmarkType.SERIES,
+                        chapterNumber = progress.takeIf { it > 0 }?.toString(),
                         updatedAt = updatedAtMs
                     )
                 )

@@ -19,7 +19,8 @@ data class RankedUser(
     val nameColor: String? = null,
     val equippedTextEffect: String? = null,
     val equippedFontStyle: String? = null,
-    val equippedTitle: String? = null
+    val equippedTitle: String? = null,
+    val profileEffect: String? = null
 )
 
 object RankingRepository {
@@ -52,7 +53,7 @@ object RankingRepository {
 
         try {
             // First attempt: query by total_xp desc
-            val urlPrimary = "${SupabaseManager.SUPABASE_URL}/rest/v1/profiles?select=id,username,display_name,avatar_url,frame,level,total_xp,name_color,equipped_text_effect,equipped_font_style,equipped_title&username=not.is.null&total_xp=gt.0&order=total_xp.desc&limit=50"
+            val urlPrimary = "${SupabaseManager.SUPABASE_URL}/rest/v1/profiles?select=id,username,display_name,avatar_url,frame,equipped_frame,level,total_xp,name_color,equipped_text_effect,equipped_font_style,equipped_title&username=not.is.null&total_xp=gt.0&order=total_xp.desc&limit=50"
             val req1 = Request.Builder()
                 .url(urlPrimary)
                 .header("apikey", SupabaseManager.ANON_KEY)
@@ -67,9 +68,9 @@ object RankingRepository {
                 parseRankedUsers(body1)
             }
 
-            // If empty (e.g. if database has exp instead of total_xp), fallback to level.desc
+            // If empty, fallback to level.desc
             if (list.isEmpty()) {
-                val urlFallback = "${SupabaseManager.SUPABASE_URL}/rest/v1/profiles?select=id,username,display_name,avatar_url,frame,level,total_xp,exp,name_color,equipped_text_effect,equipped_font_style,equipped_title&username=not.is.null&order=level.desc&limit=50"
+                val urlFallback = "${SupabaseManager.SUPABASE_URL}/rest/v1/profiles?select=id,username,display_name,avatar_url,frame,equipped_frame,level,total_xp,name_color,equipped_text_effect,equipped_font_style,equipped_title&username=not.is.null&order=level.desc&limit=50"
                 val req2 = Request.Builder()
                     .url(urlFallback)
                     .header("apikey", SupabaseManager.ANON_KEY)
@@ -107,7 +108,7 @@ object RankingRepository {
             if (idx >= 0) return@withContext topList[idx] to (idx + 1)
         }
         try {
-            val profileUrl = "${SupabaseManager.SUPABASE_URL}/rest/v1/profiles?select=id,username,display_name,avatar_url,frame,level,total_xp,exp,name_color,equipped_text_effect,equipped_font_style,equipped_title&id=eq.${java.net.URLEncoder.encode(userId, "UTF-8")}&limit=1"
+            val profileUrl = "${SupabaseManager.SUPABASE_URL}/rest/v1/profiles?select=id,username,display_name,avatar_url,frame,equipped_frame,level,total_xp,name_color,equipped_text_effect,equipped_font_style,equipped_title&id=eq.${java.net.URLEncoder.encode(userId, "UTF-8")}&limit=1"
             val req = Request.Builder()
                 .url(profileUrl)
                 .header("apikey", SupabaseManager.ANON_KEY)
@@ -152,6 +153,8 @@ object RankingRepository {
                 val name = displayName.ifBlank { username }
                 val avatarUrl = obj.optString("avatar_url").takeIf { it.isNotBlank() && it != "null" }
                 val frame = obj.optString("frame").takeIf { it.isNotBlank() && it != "null" }
+                    ?: obj.optString("avatar_decoration").takeIf { it.isNotBlank() && it != "null" }
+                    ?: obj.optString("avatar_frame").takeIf { it.isNotBlank() && it != "null" }
                 val totalXp = obj.optLong("total_xp", 0L).let {
                     if (it <= 0L) obj.optLong("exp", 0L) else it
                 }
@@ -162,8 +165,10 @@ object RankingRepository {
                 }
                 val nameColor = obj.optString("name_color").takeIf { it.isNotBlank() && it != "null" && it != "default" }
                 val equippedTextEffect = obj.optString("equipped_text_effect").takeIf { it.isNotBlank() && it != "null" && it != "none" }
+                    ?: obj.optString("text_effect").takeIf { it.isNotBlank() && it != "null" && it != "none" }
                 val equippedFontStyle = obj.optString("equipped_font_style").takeIf { it.isNotBlank() && it != "null" && it != "default" }
                 val equippedTitle = obj.optString("equipped_title").takeIf { it.isNotBlank() && it != "null" && it != "Otaku" }
+                val profileEffect = obj.optString("profile_effect").takeIf { it.isNotBlank() && it != "null" && it != "none" }
 
                 result.add(
                     RankedUser(
@@ -177,7 +182,8 @@ object RankingRepository {
                         nameColor = nameColor,
                         equippedTextEffect = equippedTextEffect,
                         equippedFontStyle = equippedFontStyle,
-                        equippedTitle = equippedTitle
+                        equippedTitle = equippedTitle,
+                        profileEffect = profileEffect
                     )
                 )
             }

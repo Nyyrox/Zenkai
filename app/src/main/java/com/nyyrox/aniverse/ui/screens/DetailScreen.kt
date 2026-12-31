@@ -244,7 +244,8 @@ fun DetailScreen(
     animeId: Int,
     onBack: () -> Unit,
     onPlay: (animeId: Int, episode: Int, provider: Provider) -> Unit,
-    isCovered: Boolean = false
+    isCovered: Boolean = false,
+    onCharacterClick: (Int) -> Unit = {}
 ) {
     val context = LocalContext.current
     val coordinator = LocalSharedPosterCoordinator.current
@@ -2036,6 +2037,28 @@ fun DetailScreen(
                         }
                     }
                 }
+                if (ch.id > 0) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(CircleShape)
+                            .background(Color(0xFFE11D48))
+                            .mochyPress {
+                                val cid = ch.id
+                                selectedCharacter = null
+                                onCharacterClick(cid)
+                            }
+                            .padding(vertical = 13.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "Open Character Intelligence Dossier",
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White
+                        )
+                    }
+                }
             }
         }
     }
@@ -3788,52 +3811,18 @@ internal fun HeroPlayButton(
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
-    val inf = rememberInfiniteTransition(label = "playFx")
-    val sweep by inf.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(3200, easing = LinearEasing)),
-        label = "playSweep"
+    val source = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+    val isPressed by source.collectIsPressedAsState()
+    // Material 3 expressive: pill at rest, squarer while pressed.
+    val corner by androidx.compose.animation.core.animateDpAsState(
+        if (isPressed) 12.dp else 26.dp, spring(dampingRatio = 0.6f, stiffness = 500f), label = "playCorner"
     )
-    val glow by inf.animateFloat(
-        initialValue = 0.12f,
-        targetValue = 0.38f,
-        animationSpec = infiniteRepeatable(tween(1500, easing = FastOutSlowInEasing), RepeatMode.Reverse),
-        label = "playGlow"
-    )
-    val band = if (p.dark) Color(0x26000000) else Color(0x33FFFFFF)
-    Row(
-        modifier = modifier
-            .height(50.dp)
-            .pressable(0.95f, onClick = onClick)
-            .drawBehind {
-                val pad = 5.dp.toPx()
-                drawRoundRect(
-                    color = p.accentA.copy(alpha = glow * 0.4f),
-                    topLeft = Offset(-pad, -pad),
-                    size = androidx.compose.ui.geometry.Size(size.width + pad * 2, size.height + pad * 2),
-                    cornerRadius = CornerRadius(size.height / 2f + pad)
-                )
-            }
-            .clip(CircleShape)
-            .background(p.accentA)
-            .drawWithContent {
-                drawContent()
-                // Soft reflection band that glides across, then rests.
-                if (sweep < 0.6f) {
-                    val w = size.width
-                    val x = -w * 0.4f + (sweep / 0.6f) * w * 1.8f
-                    drawRect(
-                        brush = Brush.horizontalGradient(
-                            colors = listOf(Color.Transparent, band, Color.Transparent),
-                            startX = x,
-                            endX = x + w * 0.4f
-                        )
-                    )
-                }
-            },
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally)
+    androidx.compose.material3.Button(
+        onClick = onClick,
+        modifier = modifier.height(52.dp),
+        shape = androidx.compose.foundation.shape.RoundedCornerShape(corner),
+        colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = p.accentA, contentColor = p.onAccent),
+        interactionSource = source
     ) {
         Icon(
             Icons.Default.PlayArrow,
@@ -3841,6 +3830,7 @@ internal fun HeroPlayButton(
             tint = p.onAccent,
             modifier = Modifier.size(24.dp)
         )
+        androidx.compose.foundation.layout.Spacer(Modifier.size(8.dp))
         AnimatedContent(
             targetState = label,
             transitionSpec = {

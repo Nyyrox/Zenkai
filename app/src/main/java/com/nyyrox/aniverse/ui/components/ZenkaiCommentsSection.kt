@@ -136,6 +136,18 @@ fun ZenkaiCommentsSection(
     var pendingEditComment by remember { mutableStateOf<D1Comment?>(null) }
     var submitting by remember { mutableStateOf(false) }
     val expandedReplies = remember { mutableStateMapOf<Long, Boolean>() }
+    var commentAuthorProfiles by remember {
+        mutableStateOf<Map<String, com.nyyrox.aniverse.data.supabase.CloudProfile>>(emptyMap())
+    }
+    LaunchedEffect(comments) {
+        val ids = comments.map { it.uid }.filter { it.isNotBlank() }.distinct()
+        if (ids.isNotEmpty()) {
+            val map = runCatching {
+                com.nyyrox.aniverse.data.supabase.SupabaseRepository().getProfilesByIds(ids)
+            }.getOrDefault(emptyMap())
+            if (map.isNotEmpty()) commentAuthorProfiles = commentAuthorProfiles + map
+        }
+    }
 
     suspend fun refresh(force: Boolean = false) {
         try {
@@ -206,6 +218,7 @@ fun ZenkaiCommentsSection(
         Column(modifier = Modifier.fillMaxWidth()) {
             ZenkaiCommentRow(
                 comment = comment,
+                authorProfile = commentAuthorProfiles[comment.uid],
                 isLiked = comment.id in likedIds,
                 reactions = reactionsMap[comment.id].orEmpty(),
                 isMine = currentUserId != null && currentUserId == comment.uid,
@@ -262,6 +275,7 @@ fun ZenkaiCommentsSection(
                         replies.forEach { reply ->
                             ZenkaiCommentRow(
                                 comment = reply,
+                                authorProfile = commentAuthorProfiles[reply.uid],
                                 isLiked = reply.id in likedIds,
                                 reactions = reactionsMap[reply.id].orEmpty(),
                                 isMine = currentUserId != null && currentUserId == reply.uid,
@@ -1293,6 +1307,7 @@ internal fun ZenkaiCommentBody(
 @Composable
 private fun ZenkaiCommentRow(
     comment: D1Comment,
+    authorProfile: com.nyyrox.aniverse.data.supabase.CloudProfile? = null,
     isLiked: Boolean,
     reactions: List<D1CommentReaction> = emptyList(),
     isMine: Boolean,
@@ -1311,9 +1326,18 @@ private fun ZenkaiCommentRow(
         horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalAlignment = Alignment.Top
     ) {
+        val effectiveAvatar = authorProfile?.avatarUrl?.takeIf { it.isNotBlank() } ?: comment.avatar
+        val effectiveName = authorProfile?.displayName?.takeIf { it.isNotBlank() }
+            ?: authorProfile?.username?.takeIf { it.isNotBlank() }
+            ?: comment.authorName
+        val effectiveVerified = authorProfile?.isVerified ?: comment.isVerified
+        val effectiveLevel = authorProfile?.let {
+            val xp = it.totalXp ?: 0L
+            if (xp > 0L) com.nyyrox.aniverse.data.LevelAndStreakSystem.calculateLevel(xp) else it.level
+        } ?: comment.level
         AsyncImage(
-            model = comment.avatar ?: "https://s4.anilist.co/file/anilistcdn/user/avatar/large/default.png",
-            contentDescription = comment.authorName,
+            model = effectiveAvatar ?: "https://s4.anilist.co/file/anilistcdn/user/avatar/large/default.png",
+            contentDescription = effectiveName,
             modifier = Modifier
                 .size(if (isReply) 24.dp else 30.dp)
                 .clip(CircleShape)
@@ -1326,20 +1350,24 @@ private fun ZenkaiCommentRow(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(5.dp)
             ) {
-                Text(
-                    text = comment.authorName,
+                com.nyyrox.aniverse.ui.components.decorations.TextEffectRenderer(
+                    effectId = authorProfile?.equippedTextEffect ?: authorProfile?.textEffect,
+                    text = effectiveName,
+                    fontId = authorProfile?.equippedFontStyle,
+                    colorId = authorProfile?.nameColor,
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Bold,
-                    color = Color.White
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
-                if (comment.isVerified) {
+                if (effectiveVerified) {
                     VerifiedTickWithBubble(
                         size = 13.dp,
                         tint = Color(0xFF38BDF8)
                     )
                 }
                 Text(
-                    text = "Lv ${comment.level} · ${formatRelativeTime(comment.ts)}",
+                    text = "Lv $effectiveLevel · ${formatRelativeTime(comment.ts)}",
                     fontSize = 11.sp,
                     color = Color(0xFF9CA3AF)
                 )

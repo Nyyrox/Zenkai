@@ -1,5 +1,6 @@
 package com.nyyrox.aniverse.ui.screens
 
+import com.nyyrox.aniverse.ui.components.zenkaiPageFlipTransition
 import com.nyyrox.aniverse.ui.theme.mochyPress
 import androidx.compose.foundation.layout.aspectRatio
 import kotlinx.coroutines.isActive
@@ -174,6 +175,7 @@ fun MangaReaderScreen(
             url.contains("comick") || url.contains("meo") || url.contains("planeptune") || url.contains("lastation") || src == com.nyyrox.aniverse.data.manga.MangaSource.COMICK || src == com.nyyrox.aniverse.data.manga.MangaSource.MANHUA -> "https://comick.art/"
             url.contains("mangadex") || src == com.nyyrox.aniverse.data.manga.MangaSource.MANGADEX -> "https://mangadex.org/"
             url.contains("compsci88") || url.contains("lowee") || url.contains("weebcentral") || src == com.nyyrox.aniverse.data.manga.MangaSource.WEEBCENTRAL -> "https://weebcentral.com/"
+            url.contains("mfcdn") || url.contains("mangafire") || src == com.nyyrox.aniverse.data.manga.MangaSource.MANGAFIRE -> "https://mangafire.to/"
             else -> "https://demonicscans.org/"
         }
         val origin = referer.trimEnd('/')
@@ -234,6 +236,14 @@ fun MangaReaderScreen(
     }
     var pageGapIndex by remember { mutableIntStateOf(1) }
     val pageGapDp = remember(pageGapIndex) { listOf(0.dp, 2.dp, 8.dp)[pageGapIndex] }
+    var pageFlipAnimation by remember { mutableStateOf(true) }
+    var showPageNumber by remember { mutableStateOf(true) }
+    var fullscreen by remember { mutableStateOf(true) }
+    var keepScreenOn by remember { mutableStateOf(false) }
+    var tapZoneMode by remember { mutableStateOf("DEFAULT") }
+    var scaleType by remember { mutableStateOf("FIT_SCREEN") }
+    var filterMode by remember { mutableStateOf("NONE") }
+    var brightness by remember { mutableFloatStateOf(1.0f) }
     var isSavingPage by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
@@ -241,6 +251,14 @@ fun MangaReaderScreen(
             val savedModeStr = com.nyyrox.aniverse.util.UserPreferences.getMangaReaderMode(context).first()
             val savedBg = com.nyyrox.aniverse.util.UserPreferences.getMangaBgColorIndex(context).first()
             val savedGap = com.nyyrox.aniverse.util.UserPreferences.getMangaPageGapIndex(context).first()
+            pageFlipAnimation = com.nyyrox.aniverse.util.UserPreferences.getMangaPageFlipAnim(context).first()
+            showPageNumber = com.nyyrox.aniverse.util.UserPreferences.getMangaShowPageNum(context).first()
+            fullscreen = com.nyyrox.aniverse.util.UserPreferences.getMangaFullscreen(context).first()
+            keepScreenOn = com.nyyrox.aniverse.util.UserPreferences.getMangaKeepScreenOn(context).first()
+            tapZoneMode = com.nyyrox.aniverse.util.UserPreferences.getMangaTapZones(context).first()
+            scaleType = com.nyyrox.aniverse.util.UserPreferences.getMangaScaleType(context).first()
+            filterMode = com.nyyrox.aniverse.util.UserPreferences.getMangaFilterMode(context).first()
+            brightness = com.nyyrox.aniverse.util.UserPreferences.getMangaBrightness(context).first()
 
             readMode = try {
                 if (savedModeStr == "HORIZONTAL_PAGED") MangaReaderMode.HORIZONTAL_RTL
@@ -991,7 +1009,7 @@ fun MangaReaderScreen(
                             }
                         }
                     } else {
-                        // Mode 2: Horizontal Paginated Swipe — depth+fade transition
+                        // Mode 2: Horizontal Paginated Swipe — 3D page flip (RTL/LTR) when enabled
                         HorizontalPager(
                             state = pagerState,
                             modifier = Modifier.fillMaxSize().background(readerBgColor),
@@ -1000,15 +1018,15 @@ fun MangaReaderScreen(
                             key = { pageIndex -> "$activeChapterId-$pageIndex-${pages.getOrNull(pageIndex).orEmpty()}" }
                         ) { pageIndex ->
                             val pageUrl = pages.getOrNull(pageIndex).orEmpty()
-                            val pageOffset = (pagerState.currentPage - pageIndex) + pagerState.currentPageOffsetFraction
-                            val absOffset = kotlin.math.abs(pageOffset).coerceIn(0f, 1f)
                             Box(
-                                modifier = Modifier.fillMaxSize().graphicsLayer {
-                                    alpha = 1f - absOffset * 0.35f
-                                    scaleX = 1f - absOffset * 0.08f
-                                    scaleY = 1f - absOffset * 0.08f
-                                    cameraDistance = 20f * density
-                                },
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .zenkaiPageFlipTransition(
+                                        pagerState = pagerState,
+                                        page = pageIndex,
+                                        isRtl = readMode.isRtl,
+                                        enabled = pageFlipAnimation
+                                    ),
                                 contentAlignment = Alignment.Center
                             ) {
                                 MangaPageItem(
@@ -1365,10 +1383,10 @@ fun MangaReaderScreen(
                                             showDownloadMenu = false
                                             if (!isChapterDownloaded && !isChapterDownloading) {
                                                 vm.downloadMangaChapter(
-                                                    mangaId,
-                                                    info?.title ?: mangaId,
+                                                    activeMangaId,
+                                                    info?.title ?: activeMangaId,
                                                     info?.poster ?: "",
-                                                    chapterId,
+                                                    activeChapterId,
                                                     "Chapter ${currentChapter?.number ?: ""}"
                                                 )
                                             }
@@ -1960,19 +1978,97 @@ fun MangaReaderScreen(
         }
     }
 
-    // ── Reader Settings Sheet ──────────────────────────────────
+    // ── Unified Material 3 Reader Settings Sheet ──────────────────────────────────
     if (showSettingsSheet) {
-        MangaReaderSettingsSheet(
-            bgColorIndex = bgColorIndex,
-            onBgColorChange = { bgColorIndex = it },
-            pageGapIndex = pageGapIndex,
-            onPageGapChange = { pageGapIndex = it },
-            readMode = readMode,
-            onSelectReadMode = { readMode = it },
-            autoScrollSpeed = autoScrollSpeed,
-            onAutoScrollSpeedChange = { autoScrollSpeed = it },
-            autoFlipSeconds = autoFlipSeconds,
-            onAutoFlipSecondsChange = { autoFlipSeconds = it },
+        com.nyyrox.aniverse.ui.components.ZenkaiUnifiedReaderSettingsSheet(
+            title = "Reader Settings",
+            isNovel = false,
+            readingModeOptions = listOf(
+                MangaReaderMode.VERTICAL_WEBTOON.name to "Long strip",
+                MangaReaderMode.HORIZONTAL_RTL.name to "Paged (RTL)",
+                MangaReaderMode.HORIZONTAL_LTR.name to "Paged (LTR)"
+            ),
+            selectedReadingMode = if (readMode == MangaReaderMode.HORIZONTAL_PAGED) MangaReaderMode.HORIZONTAL_RTL.name else readMode.name,
+            onSelectReadingMode = { key ->
+                readMode = runCatching { MangaReaderMode.valueOf(key) }.getOrDefault(MangaReaderMode.VERTICAL_WEBTOON)
+            },
+            tapZoneMode = tapZoneMode,
+            onSelectTapZoneMode = { mode ->
+                tapZoneMode = mode
+                scope.launch {
+                    com.nyyrox.aniverse.util.UserPreferences.saveMangaReaderExtras(context, tapZones = mode)
+                }
+            },
+            scaleOptions = listOf(
+                "FIT_SCREEN" to "Fit screen",
+                "FIT_WIDTH" to "Fit width",
+                "FIT_HEIGHT" to "Fit height"
+            ),
+            selectedScale = scaleType,
+            onSelectScale = { sc ->
+                scaleType = sc
+                scope.launch {
+                    com.nyyrox.aniverse.util.UserPreferences.saveMangaReaderExtras(context, scaleType = sc)
+                }
+            },
+            gapOptions = listOf(0 to "None", 1 to "Small", 2 to "Medium"),
+            selectedGapIdx = pageGapIndex,
+            onSelectGapIdx = { pageGapIndex = it },
+            bgOptions = listOf(
+                "Black" to Color.Black,
+                "Dark" to Color(0xFF0C0E14),
+                "Sepia" to Color(0xFF2C1F0E),
+                "White" to Color(0xFFF5F0E8)
+            ),
+            selectedBgIndex = bgColorIndex,
+            onSelectBgIndex = { bgColorIndex = it },
+            pageFlipAnimation = pageFlipAnimation,
+            onTogglePageFlipAnimation = { en ->
+                pageFlipAnimation = en
+                scope.launch {
+                    com.nyyrox.aniverse.util.UserPreferences.saveMangaReaderExtras(context, pageFlipAnim = en)
+                }
+            },
+            showPageNumber = showPageNumber,
+            onToggleShowPageNumber = { en ->
+                showPageNumber = en
+                scope.launch {
+                    com.nyyrox.aniverse.util.UserPreferences.saveMangaReaderExtras(context, showPageNum = en)
+                }
+            },
+            fullscreen = fullscreen,
+            onToggleFullscreen = { en ->
+                fullscreen = en
+                scope.launch {
+                    com.nyyrox.aniverse.util.UserPreferences.saveMangaReaderExtras(context, fullscreen = en)
+                }
+            },
+            keepScreenOn = keepScreenOn,
+            onToggleKeepScreenOn = { en ->
+                keepScreenOn = en
+                scope.launch {
+                    com.nyyrox.aniverse.util.UserPreferences.saveMangaReaderExtras(context, keepScreenOn = en)
+                }
+            },
+            brightness = brightness,
+            onBrightnessChange = { b ->
+                brightness = b
+                scope.launch {
+                    com.nyyrox.aniverse.util.UserPreferences.saveMangaReaderExtras(context, brightness = b)
+                }
+            },
+            filterOptions = listOf(
+                "NONE" to "Original",
+                "GRAYSCALE" to "Grayscale",
+                "INVERTED" to "Inverted"
+            ),
+            selectedFilter = filterMode,
+            onSelectFilter = { fm ->
+                filterMode = fm
+                scope.launch {
+                    com.nyyrox.aniverse.util.UserPreferences.saveMangaReaderExtras(context, filterMode = fm)
+                }
+            },
             onDismiss = { showSettingsSheet = false }
         )
     }

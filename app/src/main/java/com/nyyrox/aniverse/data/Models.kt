@@ -224,13 +224,15 @@ data class Provider(
 }
 
 val DEFAULT_STATIC_PROVIDERS = listOf(
-    // === DIRECT SUBTITLE SERVERS (FlixCloud, MegaPlay, Vidstream) ===
-    Provider("flixcloud-sub", "FlixCloud", "https://reanime.to", "HD", isDirectStream = true),
+    // === DIRECT SUBTITLE SERVERS (FlixCloud 1, FlixCloud 2, MegaPlay, Vidstream) ===
+    Provider("flixcloud-sub", "FlixCloud 1", "https://reanime.to", "HD", isDirectStream = true),
+    Provider("flixcloud-2-sub", "FlixCloud 2", "https://reanime.to", "HD", isDirectStream = true),
     Provider("megaplay-direct-sub", "MegaPlay", "https://anikoto.to", "HD", isDirectStream = true),
     Provider("vidstream-direct-sub", "Vidstream", "https://anikoto.to", "HD", isDirectStream = true),
 
-    // === DIRECT DUBBED SERVERS (FlixCloud, MegaPlay, Vidstream, ACDN) ===
-    Provider("flixcloud-dub", "FlixCloud", "https://reanime.to", "HD", isDirectStream = true),
+    // === DIRECT DUBBED SERVERS (FlixCloud 1, FlixCloud 2, MegaPlay, Vidstream, ACDN) ===
+    Provider("flixcloud-dub", "FlixCloud 1", "https://reanime.to", "HD", isDirectStream = true),
+    Provider("flixcloud-2-dub", "FlixCloud 2", "https://reanime.to", "HD", isDirectStream = true),
     Provider("megaplay-direct-dub", "MegaPlay", "https://anikoto.to", "HD", isDirectStream = true),
     Provider("vidstream-direct-dub", "Vidstream", "https://anikoto.to", "HD", isDirectStream = true),
     Provider("animesalt-direct-dub", "ACDN", "https://animesalt.cx", "Multi-Audio", isDirectStream = true, isMultiAudio = true)

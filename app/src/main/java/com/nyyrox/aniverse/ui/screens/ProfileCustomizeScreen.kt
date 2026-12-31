@@ -83,8 +83,10 @@ import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -666,8 +668,8 @@ fun ProfileCustomizeScreen(
 
                     Spacer(Modifier.height(14.dp))
 
-                    // Tab content scrolls; preview + tabs stay pinned above it.
-                    Column(modifier = Modifier.weight(1f).verticalScroll(rememberScrollState())) {
+                    // Tab content fills full remaining height; preview + tabs stay pinned above it.
+                    Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                     when (editTab) {
                         // 0: Identity
                         CustomizeTab.IDENTITY -> {
@@ -690,7 +692,7 @@ fun ProfileCustomizeScreen(
                             )
 
                             Column(
-                                modifier = Modifier.fillMaxWidth(),
+                                modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
                                 verticalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
                                 OutlinedTextField(
@@ -787,7 +789,7 @@ fun ProfileCustomizeScreen(
                             val canAvatar = canUploadCustomAvatar(sheetEffectiveLevel)
 
                             Column(
-                                modifier = Modifier.fillMaxWidth(),
+                                modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
                                 verticalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
                                 // Action row: Upload Custom + Remove
@@ -941,8 +943,8 @@ fun ProfileCustomizeScreen(
                                 LazyVerticalGrid(
                                     columns = GridCells.Adaptive(minSize = 72.dp),
                                     modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(340.dp),
+                                        .fillMaxSize(),
+                                    contentPadding = PaddingValues(bottom = 28.dp),
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                                     verticalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
@@ -1055,7 +1057,7 @@ fun ProfileCustomizeScreen(
                             val canBanner = canUploadCustomBanner(sheetEffectiveLevel)
 
                             Column(
-                                modifier = Modifier.fillMaxWidth(),
+                                modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
                                 verticalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
                                 // Action row: Upload Custom + Remove
@@ -1207,7 +1209,8 @@ fun ProfileCustomizeScreen(
                         CustomizeTab.NAME -> {
                         LazyVerticalGrid(
                             columns = GridCells.Adaptive(minSize = 148.dp),
-                            modifier = Modifier.fillMaxWidth().height(400.dp).nestedScroll(blockSheetScroll),
+                            modifier = Modifier.fillMaxSize().nestedScroll(blockSheetScroll),
+                            contentPadding = PaddingValues(bottom = 28.dp),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
@@ -1286,7 +1289,8 @@ fun ProfileCustomizeScreen(
 
                         CustomizeTab.FONT -> {
                         LazyColumn(
-                            modifier = Modifier.fillMaxWidth().height(400.dp).nestedScroll(blockSheetScroll),
+                            modifier = Modifier.fillMaxSize().nestedScroll(blockSheetScroll),
+                            contentPadding = PaddingValues(bottom = 28.dp),
                             verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             items(FONT_STYLES) { f ->
@@ -1343,25 +1347,46 @@ fun ProfileCustomizeScreen(
                         }
 
                         CustomizeTab.EFFECT -> {
+                        val effectScope = rememberCoroutineScope()
+                        var ownedCoinEffects by remember {
+                            mutableStateOf(com.nyyrox.aniverse.data.economy.WalletRepository.getCachedOwnedEffects(context))
+                        }
+                        var buyingEffectId by remember { mutableStateOf<String?>(null) }
+                        var pendingBuyEffect by remember { mutableStateOf<TextEffectDef?>(null) }
+                        LaunchedEffect(Unit) {
+                            val tok = vm.supabaseRepo.getValidAuthToken() ?: vm.supabaseRepo.getAuthToken()
+                            val uid = (vm.authState as? AuthState.LoggedIn)?.userId ?: vm.supabaseRepo.getCurrentUserId()
+                            if (!tok.isNullOrBlank() && !uid.isNullOrBlank()) {
+                                ownedCoinEffects = com.nyyrox.aniverse.data.economy.WalletRepository.fetchOwnedEffects(context, tok, uid)
+                            }
+                        }
                         LazyVerticalGrid(
                             columns = GridCells.Adaptive(minSize = 148.dp),
-                            modifier = Modifier.fillMaxWidth().height(400.dp).nestedScroll(blockSheetScroll),
+                            modifier = Modifier.fillMaxSize().nestedScroll(blockSheetScroll),
+                            contentPadding = PaddingValues(bottom = 28.dp),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             items(TEXT_EFFECTS) { eff ->
-                                val unlocked = isEffectUnlocked(eff.id, sheetEffectiveLevel)
+                                val unlocked = isEffectUnlocked(eff.id, sheetEffectiveLevel, ownedCoinEffects)
                                 val isEquipped = editEffectId == eff.id
+                                val isCoinShop = eff.coinPrice > 0
+                                val isBuying = buyingEffectId == eff.id
 
                                 Box(
                                     modifier = Modifier
-                                        .clip(RoundedCornerShape(14.dp))
-                                        .background(if (isEquipped) colors.accent.copy(alpha = 0.15f) else Color(0x12FFFFFF))
-                                        .border(1.dp, if (isEquipped) colors.accent else Color(0x24FFFFFF), RoundedCornerShape(14.dp))
-                                        .zenkaiFocus(shape = RoundedCornerShape(14.dp))
+                                        .clip(RoundedCornerShape(16.dp))
+                                        .background(if (isEquipped) Color(0x1EFFFFFF) else Color(0xFF101014))
+                                        .border(1.dp, if (isEquipped) Color(0xCCFFFFFF) else Color(0x1FFFFFFF), RoundedCornerShape(16.dp))
+                                        .zenkaiFocus(shape = RoundedCornerShape(16.dp))
                                         .mochyPress {
+                                            if (isBuying) return@mochyPress
                                             if (!unlocked) {
-                                                Toast.makeText(context, "Requires Hunter Level ${eff.minLevel}!", Toast.LENGTH_SHORT).show()
+                                                if (isCoinShop) {
+                                                    pendingBuyEffect = eff
+                                                } else {
+                                                    Toast.makeText(context, "Requires Hunter Level ${eff.minLevel}!", Toast.LENGTH_SHORT).show()
+                                                }
                                             } else {
                                                 editEffectId = eff.id
                                             }
@@ -1384,9 +1409,18 @@ fun ProfileCustomizeScreen(
                                                 modifier = Modifier.weight(1f)
                                             )
                                             if (isEquipped) {
-                                                Text("ACTIVE", fontSize = 8.5.sp, fontWeight = FontWeight.Black, color = colors.accent)
+                                                Text("ACTIVE", fontSize = 8.5.sp, fontWeight = FontWeight.Black, color = Color.White)
+                                            } else if (!unlocked && isCoinShop) {
+                                                Text(
+                                                    text = if (isBuying) "..." else "${eff.coinPrice} ZC",
+                                                    fontSize = 9.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = Color(0xFFFBBF24)
+                                                )
                                             } else if (!unlocked) {
                                                 Icon(Icons.Default.Lock, contentDescription = null, tint = Color(0xFFF59E0B), modifier = Modifier.size(11.dp))
+                                            } else if (isCoinShop) {
+                                                Text("OWNED", fontSize = 8.5.sp, fontWeight = FontWeight.Bold, color = Color(0xFF94A3B8))
                                             }
                                         }
                                         Spacer(Modifier.height(8.dp))
@@ -1407,12 +1441,109 @@ fun ProfileCustomizeScreen(
                                 }
                             }
                         }
+
+                        pendingBuyEffect?.let { targetEff ->
+                            val currentBalance = com.nyyrox.aniverse.data.economy.WalletRepository.getCachedBalance(context)
+                            AlertDialog(
+                                onDismissRequest = { if (buyingEffectId == null) pendingBuyEffect = null },
+                                containerColor = Color(0xFF101014),
+                                titleContentColor = Color.White,
+                                textContentColor = Color(0xCCFFFFFF),
+                                title = {
+                                    Text(
+                                        text = "Unlock \"${targetEff.name}\"?",
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 16.sp
+                                    )
+                                },
+                                text = {
+                                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                        Text(
+                                            text = "This will deduct ${targetEff.coinPrice} Zenkai Coins from your wallet. Current balance: $currentBalance ZC.",
+                                            fontSize = 13.sp,
+                                            color = Color(0xB3FFFFFF)
+                                        )
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(12.dp))
+                                                .background(Color(0xFF08080A))
+                                                .border(1.dp, Color(0x22FFFFFF), RoundedCornerShape(12.dp))
+                                                .padding(vertical = 12.dp, horizontal = 14.dp),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            TextEffectRenderer(
+                                                text = editName.ifBlank { "Zenkai User" },
+                                                effectId = targetEff.id,
+                                                fontId = editFontId,
+                                                fontSize = 15.sp,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        }
+                                    }
+                                },
+                                confirmButton = {
+                                    Button(
+                                        onClick = {
+                                            if (buyingEffectId != null) return@Button
+                                            effectScope.launch {
+                                                val tok = vm.supabaseRepo.getValidAuthToken() ?: vm.supabaseRepo.getAuthToken()
+                                                val uid = (vm.authState as? AuthState.LoggedIn)?.userId ?: vm.supabaseRepo.getCurrentUserId()
+                                                if (tok.isNullOrBlank() || uid.isNullOrBlank()) {
+                                                    Toast.makeText(context, "Sign in to buy shaders with Zenkai Coins", Toast.LENGTH_SHORT).show()
+                                                    pendingBuyEffect = null
+                                                    return@launch
+                                                }
+                                                buyingEffectId = targetEff.id
+                                                val res = com.nyyrox.aniverse.data.economy.WalletRepository.buyCoinEffect(
+                                                    context = context,
+                                                    token = tok,
+                                                    userId = uid,
+                                                    effectId = targetEff.id,
+                                                    coinPrice = targetEff.coinPrice
+                                                )
+                                                buyingEffectId = null
+                                                pendingBuyEffect = null
+                                                res.onSuccess { newBal ->
+                                                    ownedCoinEffects = ownedCoinEffects + targetEff.id
+                                                    editEffectId = targetEff.id
+                                                    Toast.makeText(context, "Unlocked ${targetEff.name}! Balance: $newBal ZC", Toast.LENGTH_SHORT).show()
+                                                }.onFailure { err ->
+                                                    Toast.makeText(context, err.message ?: "Not enough Zenkai Coins (${targetEff.coinPrice} ZC)", Toast.LENGTH_SHORT).show()
+                                                }
+                                            }
+                                        },
+                                        enabled = buyingEffectId == null,
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = Color.White,
+                                            contentColor = Color.Black
+                                        ),
+                                        shape = RoundedCornerShape(999.dp)
+                                    ) {
+                                        Text(
+                                            text = if (buyingEffectId == targetEff.id) "Buying..." else "Buy (${targetEff.coinPrice} ZC)",
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 12.sp
+                                        )
+                                    }
+                                },
+                                dismissButton = {
+                                    TextButton(
+                                        onClick = { if (buyingEffectId == null) pendingBuyEffect = null },
+                                        enabled = buyingEffectId == null
+                                    ) {
+                                        Text("Cancel", color = Color(0xAAFFFFFF), fontSize = 12.sp)
+                                    }
+                                }
+                            )
+                        }
                         }
 
                         CustomizeTab.BADGE -> {
                         LazyVerticalGrid(
                             columns = GridCells.Adaptive(minSize = 148.dp),
-                            modifier = Modifier.fillMaxWidth().height(400.dp).nestedScroll(blockSheetScroll),
+                            modifier = Modifier.fillMaxSize().nestedScroll(blockSheetScroll),
+                            contentPadding = PaddingValues(bottom = 28.dp),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
@@ -1474,7 +1605,8 @@ fun ProfileCustomizeScreen(
                         CustomizeTab.THREADS -> {
                             Column(
                                 modifier = Modifier
-                                    .fillMaxWidth()
+                                    .fillMaxSize()
+                                    .verticalScroll(rememberScrollState())
                             ) {
                                 com.nyyrox.aniverse.ui.components.CosmeticInventoryPanel(
                                     vm = vm,

@@ -1666,15 +1666,20 @@ private fun DiscoverSortMenu(current: String, options: List<String>, c: Discover
 
 @Composable
 private fun DiscoverPoster(item: DiscoverItem, c: DiscoverColors, onClick: () -> Unit) {
-    val shape = RoundedCornerShape(14.dp)
-    Column(modifier = Modifier.fillMaxWidth().clip(shape).zenkaiFocus(shape = shape).clickable(onClick = onClick)) {
+    val shape = RoundedCornerShape(16.dp)
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .zenkaiFocus(shape = shape)
+            .mochyPress(onClick = onClick)
+    ) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(2f / 3f)
                 .clip(shape)
-                .background(c.fill)
-                .border(1.dp, c.outline, shape)
+                .background(Color(0xFF141416))
         ) {
             val model: Any? = if (item.isNovel) rememberNovelImageRequest(item.image.orEmpty()) else item.image
             AsyncImage(
@@ -1683,14 +1688,25 @@ private fun DiscoverPoster(item: DiscoverItem, c: DiscoverColors, onClick: () ->
                 modifier = Modifier.fillMaxSize(),
                 contentScale = ContentScale.Crop
             )
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .align(Alignment.BottomCenter)
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.55f))
+                        )
+                    )
+            )
             if (item.score != null) {
                 Row(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
-                        .padding(6.dp)
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(Color.Black.copy(alpha = 0.62f))
-                        .padding(horizontal = 6.dp, vertical = 3.dp),
+                        .padding(7.dp)
+                        .clip(CircleShape)
+                        .background(Color.Black.copy(alpha = 0.72f))
+                        .padding(horizontal = 7.dp, vertical = 3.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Icon(Icons.Default.Star, null, tint = Color.White, modifier = Modifier.size(10.dp))
@@ -1703,9 +1719,10 @@ private fun DiscoverPoster(item: DiscoverItem, c: DiscoverColors, onClick: () ->
         Text(
             text = item.title,
             color = c.text,
-            fontSize = 12.5.sp,
+            fontSize = 13.sp,
             fontWeight = FontWeight.SemiBold,
-            lineHeight = 16.sp,
+            letterSpacing = (-0.2).sp,
+            lineHeight = 16.5.sp,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis
         )
@@ -1715,6 +1732,7 @@ private fun DiscoverPoster(item: DiscoverItem, c: DiscoverColors, onClick: () ->
                 text = item.subtitle,
                 color = c.muted,
                 fontSize = 11.sp,
+                fontWeight = FontWeight.Medium,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )

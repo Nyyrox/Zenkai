@@ -1,5 +1,7 @@
 package com.nyyrox.aniverse.ui.screens
 
+import androidx.compose.material.icons.rounded.Explore
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.*
 import androidx.compose.animation.core.Animatable
@@ -18,7 +20,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -97,16 +99,18 @@ fun MusicScreen(onBack: () -> Unit) {
             morphAnim.animateTo(
                 targetValue = target,
                 animationSpec = tween(
-                    durationMillis = if (playerOpen) 340 else 280,
-                    easing = FastOutSlowInEasing,
+                    durationMillis = if (playerOpen) 600 else 520,
+                    easing = androidx.compose.animation.core.CubicBezierEasing(0.2f, 0f, 0f, 1f),
                 ),
             )
         }
     }
 
     val morphValue = morphAnim.value.coerceIn(0f, 1f)
-    val isPlayerMounted = hasSong && playerOpen
-    val isSharedMorphing = false
+    val isPlayerMounted = hasSong && (playerOpen || morphValue < 0.999f)
+    val canvasMode = playerValue { (it.isCanvasMode || it.playerDesign == com.nyyrox.aniverse.data.music.MusicPlayerDesign.CANVAS) && !it.isVideoMode }
+    val isSharedMorphing = isPlayerMounted && !canvasMode && morphValue > 0.001f && !fullArtBounds.isEmpty && !miniArtBounds.isEmpty
+    val expandPx = with(androidx.compose.ui.platform.LocalDensity.current) { (androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp * 0.75f).dp.toPx() }
 
     val open: (YTItem, List<SongItem>) -> Unit = { item, queue ->
         if (item is SongItem) // A search hit starts its own radio instead of queuing every other hit.
@@ -123,7 +127,13 @@ fun MusicScreen(onBack: () -> Unit) {
         }
     }
 
-    MaterialTheme(colorScheme = MusicColors) {
+    MaterialTheme(
+        colorScheme = MusicColors,
+        shapes = androidx.compose.material3.Shapes(
+            extraSmall = androidx.compose.foundation.shape.RoundedCornerShape(12.dp), small = androidx.compose.foundation.shape.RoundedCornerShape(16.dp), medium = androidx.compose.foundation.shape.RoundedCornerShape(24.dp),
+            large = androidx.compose.foundation.shape.RoundedCornerShape(32.dp), extraLarge = androidx.compose.foundation.shape.RoundedCornerShape(40.dp),
+        ),
+    ) {
         Surface(Modifier.fillMaxSize()) {
             Box(Modifier.onGloballyPositioned { rootOffset = it.positionInRoot() }) {
                 Column(Modifier.fillMaxSize()) {
@@ -141,13 +151,18 @@ fun MusicScreen(onBack: () -> Unit) {
                         contentKey = { it.key },
                         transitionSpec = {
                             val dir = targetState.depth.compareTo(initialState.depth)
-                            val spec = tween<IntOffset>(350, easing = androidx.compose.animation.core.CubicBezierEasing(0.2f, 0f, 0f, 1f))
-                            (slideInHorizontally(spec) { dir * it / 8 } + fadeIn(tween(250, 80))) togetherWith
-                                (slideOutHorizontally(spec) { -dir * it / 8 } + fadeOut(tween(90)))
+                            val spec = tween<IntOffset>(550, easing = androidx.compose.animation.core.CubicBezierEasing(0.2f, 0f, 0f, 1f))
+                            (slideInHorizontally(spec) { dir * it / 8 } + androidx.compose.animation.scaleIn(tween(550), initialScale = 0.94f) + fadeIn(tween(420, 100))) togetherWith
+                                (slideOutHorizontally(spec) { -dir * it / 8 } + androidx.compose.animation.scaleOut(tween(550), targetScale = 0.9f) + fadeOut(tween(320)))
                         },
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxWidth()
+                            .graphicsLayer {
+                                val b = 0.92f + 0.08f * morphAnim.value.coerceIn(0f, 1f)
+                                scaleX = b
+                                scaleY = b
+                            }
                             .then(if (isEdgeToEdgeHero) Modifier else Modifier.statusBarsPadding()),
                         label = "nav",
                     ) { d ->
@@ -177,19 +192,16 @@ fun MusicScreen(onBack: () -> Unit) {
                                 onExpand = { playerOpen = true },
                                 onArtBoundsPositioned = { miniArtBounds = it },
                                 hideArt = isSharedMorphing,
+                                onExpandDrag = { px -> scope.launch { morphAnim.snapTo(1f - (px / expandPx).coerceIn(0.002f, 0.998f)) } },
+                                onExpandEnd = { open ->
+                                    if (open) playerOpen = true
+                                    else scope.launch { morphAnim.animateTo(1f, spring(dampingRatio = 0.9f, stiffness = Spring.StiffnessLow)) }
+                                },
                             )
                         }
 
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 18.dp)
-                                .height(64.dp)
-                                .clip(CircleShape)
-                                .background(Color(0xFF131313))
-                                .border(1.dp, Color(0x0DFFFFFF), CircleShape)
-                                .padding(horizontal = 8.dp)
-                                .pointerInput(hasSong) {
+                        androidx.compose.material3.NavigationBar(
+                            modifier = Modifier.pointerInput(hasSong) {
                                     if (!hasSong) return@pointerInput
                                     var accY = 0f
                                     detectVerticalDragGestures(
@@ -204,40 +216,29 @@ fun MusicScreen(onBack: () -> Unit) {
                                         onDragCancel = { accY = 0f },
                                     ) { _, dy -> accY += dy }
                                 },
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceEvenly,
+                            containerColor = Color.Transparent,
+                            windowInsets = androidx.compose.foundation.layout.WindowInsets(0, 0, 0, 0),
                         ) {
                             listOf(
-                                "Home" to Icons.Default.Home,
-                                "Explore" to Icons.Default.Search,
-                                "Library" to Icons.Default.LibraryMusic,
-                                "Quick Search" to Icons.Default.PlayCircle,
+                                "Home" to Icons.Rounded.Home,
+                                "Explore" to Icons.Rounded.Explore,
+                                "Library" to Icons.Rounded.LibraryMusic,
+                                "Search" to Icons.Rounded.Search,
                             ).forEachIndexed { i, (label, icon) ->
-                                val sel = tab == i
-                                Box(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .height(48.dp)
-                                        .clip(CircleShape)
-                                        .background(if (sel) Color(0x26FFFFFF) else Color.Transparent)
-                                        .clickable {
-                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                            if (i == 3 && hasSong && tab == 3) {
-                                                playerOpen = true
-                                            } else {
-                                                tab = i
-                                                stack.clear()
-                                            }
-                                        },
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Icon(
-                                        imageVector = icon,
-                                        contentDescription = label,
-                                        tint = if (sel) Color.White else Color(0x8CFFFFFF),
-                                        modifier = Modifier.size(23.dp),
-                                    )
-                                }
+                                NavigationBarItem(
+                                    selected = tab == i,
+                                    onClick = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        if (i == 3 && hasSong && tab == 3) {
+                                            playerOpen = true
+                                        } else {
+                                            tab = i
+                                            stack.clear()
+                                        }
+                                    },
+                                    icon = { Icon(icon, null) },
+                                    label = { androidx.compose.material3.Text(label) },
+                                )
                             }
                         }
                     }
@@ -246,6 +247,7 @@ fun MusicScreen(onBack: () -> Unit) {
                 if (isPlayerMounted) {
                     NowPlayingScreen(
                         onMinimize = { playerOpen = false },
+                        miniArt = miniArtBounds.translate(-rootOffset),
                         morph = morphValue,
                         hideArt = isSharedMorphing,
                         onFullArtPositioned = { fullArtBounds = it },
@@ -261,7 +263,7 @@ fun MusicScreen(onBack: () -> Unit) {
                                     target,
                                     spring(
                                         dampingRatio = 0.9f,
-                                        stiffness = Spring.StiffnessMediumLow,
+                                        stiffness = Spring.StiffnessLow,
                                         visibilityThreshold = 0.0005f,
                                     ),
                                 )

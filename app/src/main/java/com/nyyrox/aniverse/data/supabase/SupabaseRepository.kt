@@ -91,11 +91,11 @@ data class CloudProfile(
 
     @SerialName("level") val level: Int? = 1,
 
-    @SerialName("streak_count") val streakCount: Int? = 1,
+    @SerialName("login_streak") val streakCount: Int? = 1,
 
     @SerialName("longest_streak") val longestStreak: Int? = 1,
 
-    @SerialName("last_active_date") val lastActiveDate: String? = null,
+    @SerialName("last_login_date") val lastActiveDate: String? = null,
 
     @SerialName("banner_effect") val bannerEffect: String? = null,
 
@@ -1326,9 +1326,7 @@ class SupabaseRepository {
                     val newXp = if (obj.has("new_total_xp") && !obj.isNull("new_total_xp")) obj.optLong("new_total_xp") else null
                     val newLvl = if (obj.has("new_level") && !obj.isNull("new_level")) obj.optInt("new_level") else null
                     val lastDate = cleanJsonString(obj, "last_login_date") ?: clientDate
-                    if (xpAwarded > 0) {
-                        SupabaseLocalCache.invalidateProfile(uid, null)
-                    }
+                    SupabaseLocalCache.invalidateProfile(uid, null)
                     DailyStreakRpcResult(
                         success = true,
                         streak = streak,

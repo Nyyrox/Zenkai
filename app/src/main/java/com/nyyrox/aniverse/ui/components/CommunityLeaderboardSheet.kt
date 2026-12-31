@@ -466,6 +466,12 @@ private fun PodiumCard(
             .padding(8.dp),
         contentAlignment = Alignment.Center
     ) {
+        if (!user.profileEffect.isNullOrBlank()) {
+            com.nyyrox.aniverse.ui.components.decorations.BannerOverlayRenderer(
+                effectId = user.profileEffect,
+                modifier = Modifier.matchParentSize()
+            )
+        }
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.SpaceBetween,

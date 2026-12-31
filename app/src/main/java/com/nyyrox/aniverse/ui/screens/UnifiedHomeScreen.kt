@@ -2,6 +2,9 @@ package com.nyyrox.aniverse.ui.screens
 
 import com.nyyrox.aniverse.ui.theme.mochyPress
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.runtime.collectAsState
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.offset
@@ -152,12 +155,21 @@ fun HomeScreen(
     val isAnimeOnly = com.nyyrox.aniverse.ui.theme.LocalAnimeOnlyMode.current || vm.isAnimeOnlyMode
     val visibleCategories = androidx.compose.runtime.remember(isAnimeOnly) {
         if (isAnimeOnly) listOf(HomeCategory.ANIME, HomeCategory.MANGA, HomeCategory.NOVEL)
-        else HomeCategory.entries
+        else listOf(
+            HomeCategory.ALL,
+            HomeCategory.ANIME,
+            HomeCategory.MOVIES,
+            HomeCategory.SERIES,
+            HomeCategory.MANGA,
+            HomeCategory.NOVEL
+        )
     }
     var category by rememberSaveable {
         mutableStateOf(if (isAnimeOnly) HomeCategory.ANIME else HomeCategory.ALL)
     }
-    val effectiveCategory = if (isAnimeOnly && category !in visibleCategories) HomeCategory.ANIME else category
+    val effectiveCategory = if (category !in visibleCategories) {
+        if (isAnimeOnly) HomeCategory.ANIME else HomeCategory.ALL
+    } else category
 
     LaunchedEffect(isAnimeOnly) {
         if (isAnimeOnly && category !in visibleCategories) {
@@ -262,38 +274,6 @@ fun HomeScreen(
                     onSeeAll = onOpenHub
                 )
             }
-            if (shortsHistory.isNotEmpty()) {
-                item(key = "all_shorts_continue_row") {
-                    ShortsContinueHomeRow(
-                        p = p,
-                        history = shortsHistory,
-                        onResume = { h ->
-                            activeShortEpIndex = h.episodeIndex
-                            activeShortPosMs = h.positionMs
-                            activeShortShow = h.toCatalogItem()
-                        },
-                        onRemove = { id -> MovieBoxResolver.removeShortsHistory(homeContext, id) }
-                    )
-                }
-            }
-            item(key = "all_shorts_tv_row") {
-                ShortsTvHomeRow(
-                    p = p,
-                    onOpenAll = { category = HomeCategory.SHORTS },
-                    onOpenShow = { show ->
-                        activeShortEpIndex = 0
-                        activeShortPosMs = 0L
-                        activeShortShow = show
-                    }
-                )
-            }
-            item(key = "all_live_sports_row") {
-                LiveSportsHomeRow(
-                    p = p,
-                    onOpenAll = { category = HomeCategory.LIVE_TV },
-                    onOpenMatch = { match -> activeLiveMatch = match }
-                )
-            }
             item(key = "all_moments_promo") {
                 ZenkaiMomentsHomeCard(p = p, onExploreMoments = onOpenMoments)
             }
@@ -321,8 +301,8 @@ fun HomeScreen(
                     .fillMaxSize()
                     .then(if (feedHaze != null) Modifier.hazeSource(feedHaze) else Modifier)
                     .background(p.bg)
-                    // Hero tabs run under the header; the others start below it.
-                    .padding(top = if (immersive) 0.dp else headerHeight)
+                    // Start hero banner right below the top header so the full artwork is visible
+                    .padding(top = headerHeight)
             ) {
                 when (effectiveCategory) {
                     // One call site for all three, so switching between them reuses the screen and just reloads.
@@ -393,7 +373,20 @@ fun HomeScreen(
             HomeEdgeBlur(
                 feedHaze, atTop = true, tint = p.bg,
                 modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth()
-                    .height(maxOf(headerHeight, statusTop) + 28.dp)
+                    .height(maxOf(headerHeight, statusTop) + 32.dp)
+            )
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
+                    .height(maxOf(headerHeight, statusTop) + 32.dp)
+                    .background(
+                        Brush.verticalGradient(
+                            0f to Color.Black,
+                            0.65f to Color(0xCC000000),
+                            1f to Color.Transparent
+                        )
+                    )
             )
             HomeEdgeBlur(
                 feedHaze, atTop = false, tint = p.bg,
@@ -562,68 +555,7 @@ internal fun HomeCategoryBar(
                     }
                 }
 
-                // ── Compact Mochy dropdown switcher (replaces Watch | Read | Listen bar) ──
-                var categoryMenuOpen by remember { mutableStateOf(false) }
-                Box(modifier = Modifier.padding(horizontal = MochyTokens.Gutter, vertical = 6.dp)) {
-                    Row(
-                        modifier = Modifier
-                            .height(MochyTokens.ChipHeight)
-                            .clip(MochyTokens.PillShape)
-                            .background(MochyTokens.GroupCard)
-                            .mochyPress(0.96f) { categoryMenuOpen = true }
-                            .padding(horizontal = 16.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Text(
-                            text = selected.label,
-                            color = MochyTokens.Text,
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            letterSpacing = (-0.42).sp,
-                            maxLines = 1
-                        )
-                        Icon(
-                            imageVector = Icons.Default.KeyboardArrowDown,
-                            contentDescription = "Switch section",
-                            tint = MochyTokens.Text69,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-                    DropdownMenu(
-                        expanded = categoryMenuOpen,
-                        onDismissRequest = { categoryMenuOpen = false },
-                        modifier = Modifier
-                            .background(MochyTokens.GroupCard, MochyTokens.SettingsCardShape)
-                            .width(200.dp)
-                    ) {
-                        categories.forEach { cat ->
-                            val isSelected = cat == selected
-                            DropdownMenuItem(
-                                text = {
-                                    Text(
-                                        text = cat.label,
-                                        color = if (isSelected) MochyTokens.Text else MochyTokens.Text69,
-                                        fontSize = 14.sp,
-                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                        letterSpacing = (-0.3).sp
-                                    )
-                                },
-                                trailingIcon = if (isSelected) {
-                                    { Icon(Icons.Default.Check, null, tint = MochyTokens.Text, modifier = Modifier.size(16.dp)) }
-                                } else null,
-                                onClick = {
-                                    categoryMenuOpen = false
-                                    if (cat != selected) onSelect(cat)
-                                },
-                                modifier = Modifier
-                                    .padding(horizontal = 6.dp, vertical = 2.dp)
-                                    .clip(MochyTokens.RowShape)
-                                    .background(if (isSelected) MochyTokens.RaisedTile else Color.Transparent)
-                            )
-                        }
-                    }
-                }
+                CategorySwitcher(selected, categories, p) { if (it != selected) onSelect(it) }
             }
         }
     }

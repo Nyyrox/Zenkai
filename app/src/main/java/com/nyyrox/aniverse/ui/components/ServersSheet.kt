@@ -146,51 +146,6 @@ fun ServersSheet(
                             modifier = Modifier.size(18.dp)
                         )
                     }
-                    if (showUpdatesOption && hasAnyUpdate) {
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(Color.White)
-                                .clickable {
-                                    scope.launch {
-                                        ServerExtensionManager.updateAllAvailable(context, onRefreshRemoteConfig)
-                                    }
-                                }
-                                .padding(horizontal = 12.dp, vertical = 6.dp)
-                        ) {
-                            Text(
-                                text = "Update all",
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = SrvMonoObsidian
-                            )
-                        }
-                    } else {
-                        IconButton(
-                            onClick = {
-                                scope.launch {
-                                    ServerExtensionManager.checkForUpdates(context, onRefreshRemoteConfig)
-                                    ZenkaiPluginManager.checkInstalledExtensionUpdates(context)
-                                }
-                            },
-                            modifier = Modifier.size(34.dp)
-                        ) {
-                            if (isChecking) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(16.dp),
-                                    color = Color.White,
-                                    strokeWidth = 2.dp
-                                )
-                            } else {
-                                Icon(
-                                    imageVector = Icons.Default.Refresh,
-                                    contentDescription = "Check updates",
-                                    tint = SrvMonoMuted,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
-                        }
-                    }
                     IconButton(onClick = onDismiss, modifier = Modifier.size(34.dp)) {
                         Icon(
                             imageVector = Icons.Default.Close,
@@ -254,40 +209,10 @@ fun ServersSheet(
                 }
             }
 
-            Spacer(Modifier.height(8.dp))
-
-            // Option: Show available updates
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(14.dp))
-                    .clickable {
-                        val next = !showUpdatesOption
-                        ServerExtensionManager.setShowUpdatesOption(context, next)
-                        if (next) {
-                            scope.launch { ServerExtensionManager.checkForUpdates(context, onRefreshRemoteConfig) }
-                        }
-                    }
-                    .padding(vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text(
-                    text = "Show updates available",
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = Color.White
-                )
-                Switch(
-                    checked = showUpdatesOption,
-                    onCheckedChange = { next ->
-                        ServerExtensionManager.setShowUpdatesOption(context, next)
-                        if (next) {
-                            scope.launch { ServerExtensionManager.checkForUpdates(context, onRefreshRemoteConfig) }
-                        }
-                    },
-                    colors = monoSwitchColors
-                )
+            LaunchedEffect(Unit) {
+                ServerExtensionManager.checkForUpdates(context, onRefreshRemoteConfig)
+                ServerExtensionManager.updateAllAvailable(context, onRefreshRemoteConfig)
+                ZenkaiPluginManager.autoUpdateExtensionsIfNeeded(context)
             }
 
             HorizontalDivider(color = SrvMonoBorderSubtle, thickness = 0.8.dp)
@@ -321,21 +246,6 @@ fun ServersSheet(
                                 )
                             }
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                if (ext.hasUpdate) {
-                                    Box(
-                                        modifier = Modifier
-                                            .clip(CircleShape)
-                                            .background(Color.White)
-                                            .clickable {
-                                                scope.launch {
-                                                    ZenkaiPluginManager.updateInstalledExtension(context, ext.serverId)
-                                                }
-                                            }
-                                            .padding(horizontal = 10.dp, vertical = 4.dp)
-                                    ) {
-                                        Text("Update", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = SrvMonoObsidian)
-                                    }
-                                }
                                 IconButton(
                                     onClick = { ZenkaiPluginManager.uninstallExtension(context, ext.serverId) },
                                     modifier = Modifier.size(30.dp)
@@ -372,11 +282,7 @@ fun ServersSheet(
                                 color = if (isSrvEnabled) Color.White else SrvMonoMuted
                             )
                             Text(
-                                text = when {
-                                    !isSrvEnabled -> "Disabled"
-                                    showUpdatesOption && item.hasUpdate -> "Update available"
-                                    else -> "Active"
-                                },
+                                text = if (!isSrvEnabled) "Disabled" else "Active",
                                 fontSize = 11.sp,
                                 color = SrvMonoMuted
                             )
@@ -386,42 +292,19 @@ fun ServersSheet(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            when {
-                                item.isUpdating -> {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(16.dp),
-                                        color = Color.White,
-                                        strokeWidth = 2.dp
-                                    )
-                                }
-                                showUpdatesOption && item.hasUpdate -> {
-                                    Box(
-                                        modifier = Modifier
-                                            .clip(CircleShape)
-                                            .background(Color.White)
-                                            .clickable {
-                                                scope.launch {
-                                                    ServerExtensionManager.updateServer(context, item.id, onRefreshRemoteConfig)
-                                                }
-                                            }
-                                            .padding(horizontal = 10.dp, vertical = 4.dp)
-                                    ) {
-                                        Text(
-                                            text = "Update",
-                                            fontSize = 11.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = SrvMonoObsidian
-                                        )
-                                    }
-                                }
-                                else -> {
-                                    Icon(
-                                        imageVector = Icons.Default.Check,
-                                        contentDescription = null,
-                                        tint = if (isSrvEnabled) SrvMonoSilver else SrvMonoMuted,
-                                        modifier = Modifier.size(14.dp)
-                                    )
-                                }
+                            if (item.isUpdating) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    color = Color.White,
+                                    strokeWidth = 2.dp
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Default.Check,
+                                    contentDescription = null,
+                                    tint = if (isSrvEnabled) SrvMonoSilver else SrvMonoMuted,
+                                    modifier = Modifier.size(14.dp)
+                                )
                             }
                             Switch(
                                 checked = isSrvEnabled,

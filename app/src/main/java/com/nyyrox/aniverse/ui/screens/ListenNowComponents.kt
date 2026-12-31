@@ -22,8 +22,8 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Shuffle
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -136,7 +136,7 @@ private fun MoodTile(mood: MoodUi, index: Int, phase: State<Float>, onClick: () 
         label = "press",
     )
 
-    val shape = RoundedCornerShape(20.dp)
+    val shape = RoundedCornerShape(topStart = 40.dp, topEnd = 40.dp, bottomStart = 24.dp, bottomEnd = 24.dp)
     Column(
         modifier = Modifier
             .width(92.dp)
@@ -149,7 +149,6 @@ private fun MoodTile(mood: MoodUi, index: Int, phase: State<Float>, onClick: () 
             }
             .clip(shape)
             .background(Brush.verticalGradient(listOf(mood.color.copy(alpha = 0.30f), Color(0x0AFFFFFF))))
-            .border(1.dp, Color(0x1FFFFFFF), shape)
             .clickable(interactionSource = interaction, indication = null, onClick = onClick)
             .padding(vertical = 14.dp, horizontal = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -239,7 +238,7 @@ private fun ShuffleCard(onClick: () -> Unit, modifier: Modifier) {
         }
         swing.animateTo(0f, spring(dampingRatio = 0.5f, stiffness = Spring.StiffnessMedium))
     }
-    val shape = RoundedCornerShape(25.dp)
+    val shape = RoundedCornerShape(32.dp)
     Column(
         modifier = modifier
             .graphicsLayer { scaleX = press; scaleY = press }
@@ -257,7 +256,7 @@ private fun ShuffleCard(onClick: () -> Unit, modifier: Modifier) {
             contentAlignment = Alignment.Center,
         ) {
             Icon(
-                Icons.Default.Shuffle,
+                Icons.Rounded.Shuffle,
                 null,
                 tint = Color.White,
                 modifier = Modifier
@@ -292,13 +291,12 @@ private fun ContinueCard(
         label = "continuePress",
     )
     val animatedProgress by animateFloatAsState(progress.coerceIn(0f, 1f), tween(600), label = "continueProgress")
-    val shape = RoundedCornerShape(25.dp)
+    val shape = RoundedCornerShape(32.dp)
     Box(
         modifier = modifier
             .graphicsLayer { scaleX = press; scaleY = press }
             .clip(shape)
             .background(Color(0x14FFFFFF))
-            .border(1.dp, Color(0x22FFFFFF), shape)
             .clickable(interactionSource = interaction, indication = null, onClick = onClick),
     ) {
         Row(
@@ -316,7 +314,7 @@ private fun ContinueCard(
                 Modifier.size(34.dp).clip(CircleShape).background(Color.White),
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(Icons.Default.PlayArrow, "Continue", tint = Color(0xFF0A0A0A), modifier = Modifier.size(22.dp))
+                Icon(Icons.Rounded.PlayArrow, "Continue", tint = Color(0xFF0A0A0A), modifier = Modifier.size(22.dp))
             }
         }
         Box(

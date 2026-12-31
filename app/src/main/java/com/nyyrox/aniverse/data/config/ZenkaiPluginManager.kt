@@ -221,6 +221,8 @@ object ZenkaiPluginManager {
     private const val KEY_CUSTOM_PREFIX = "custom_"
     private const val KEY_REMOTE_PREFIX = "remote_"
     private const val KEY_DIRECT_DECRYPT_FIRST = "direct_decrypt_first"
+    private const val KEY_EXTENSION_ONLY_MODE = "extension_only_mode"
+    private const val KEY_ACTIVE_WORLD_MODE = "active_world_mode"
     private const val KEY_UNVERIFIED_CDN_FALLBACK = "unverified_cdn_fallback"
     private const val KEY_DOH_ENABLED = "doh_enabled"
     private const val KEY_WORKER_PROXY_FALLBACK = "worker_proxy_fallback"
@@ -420,6 +422,54 @@ object ZenkaiPluginManager {
             categories = setOf("Torrents", "Movies", "TV Series"),
             regions = setOf("GLOBAL"),
             badge = "4K Indexer"
+        ),
+        CuratedRepoRecommendation(
+            id = "curated_yomi_manga",
+            name = "Yomi Manga Extensions (JS)",
+            description = "110+ JS manga sources including Asura Scans, MangaDex, MangaFire & more.",
+            url = "https://raw.githubusercontent.com/kashrtx/yomi-extensions/refs/heads/main/index.json",
+            kind = "cs_plugins",
+            shortcode = "yomi-manga",
+            languages = setOf("en", "all"),
+            categories = setOf("Manga"),
+            regions = setOf("GLOBAL"),
+            badge = "Trending Manga"
+        ),
+        CuratedRepoRecommendation(
+            id = "curated_swak_manga",
+            name = "Swak Manga Extensions (JS)",
+            description = "Curated JS manga sources (WeLoMa, MangaRaw & multilingual scanlations).",
+            url = "https://raw.githubusercontent.com/Swakshan/mangayomi-swak-extensions/main/index.json",
+            kind = "cs_plugins",
+            shortcode = "swak-manga",
+            languages = setOf("en", "ja", "all"),
+            categories = setOf("Manga"),
+            regions = setOf("GLOBAL"),
+            badge = "Manga JS"
+        ),
+        CuratedRepoRecommendation(
+            id = "curated_lnreader_novel",
+            name = "LNReader Novel Plugins (JS)",
+            description = "390+ JavaScript light novel & web novel sources (ArNovel, NovelBin & more).",
+            url = "https://raw.githubusercontent.com/LNReader/lnreader-plugins/plugins/v3.0.0/.dist/plugins.min.json",
+            kind = "cs_plugins",
+            shortcode = "lnreader-novel",
+            languages = setOf("en", "all"),
+            categories = setOf("Novel"),
+            regions = setOf("GLOBAL"),
+            badge = "Trending Novel"
+        ),
+        CuratedRepoRecommendation(
+            id = "curated_mally_novel",
+            name = "Mally Novel Extensions (JS)",
+            description = "JS light novel sources including Novelbuddy & fast chapter readers.",
+            url = "https://raw.githubusercontent.com/Mallyd11/mangayomi-anime-extensions/main/novel_index.json",
+            kind = "cs_plugins",
+            shortcode = "mally-novel",
+            languages = setOf("en", "all"),
+            categories = setOf("Novel"),
+            regions = setOf("GLOBAL"),
+            badge = "Novel JS"
         )
     )
 
@@ -433,6 +483,26 @@ object ZenkaiPluginManager {
             defaultPriority = 10
         ),
         ZenkaiPluginSpec(
+            id = "vidrock",
+            name = "VidRock",
+            description = "Multi-server encrypted HLS movie & series resolver (vidrock.net)",
+            category = PluginCategory.STREAM_API,
+            urlKey = "vidrock",
+            defaultBaseUrl = "https://vidrock.net",
+            tags = listOf("Multi Server", "HLS", "Fast"),
+            defaultPriority = 14
+        ),
+        ZenkaiPluginSpec(
+            id = "fmftp",
+            name = "FM FTP",
+            description = "Direct MKV/MP4 movie & series archive via fmftp.net",
+            category = PluginCategory.STREAM_API,
+            urlKey = "fmftp",
+            defaultBaseUrl = "https://fmftp.net",
+            tags = listOf("Direct MKV", "1080p", "Fast"),
+            defaultPriority = 17
+        ),
+        ZenkaiPluginSpec(
             id = "uhdmovies",
             name = "UHDMovies",
             description = "4K/2K HDR10, Dolby Vision, TrueHD Atmos & DD+ 5.1 via DriveSeed",
@@ -444,6 +514,16 @@ object ZenkaiPluginManager {
             defaultLinkSelector = "div.entry-content p",
             tags = listOf("4K/2K", "HDR", "5.1 Audio"),
             defaultPriority = 20
+        ),
+        ZenkaiPluginSpec(
+            id = "hdplay4u",
+            name = "HDPlay4u",
+            description = "Direct Multi-Audio 1080p HLS (Hindi, English, Tamil, Telugu) + Subtitles",
+            category = PluginCategory.STREAM_API,
+            urlKey = "hdplay4u",
+            defaultBaseUrl = "https://hdplay4u.net",
+            tags = listOf("Multi-Audio", "1080p", "HLS"),
+            defaultPriority = 25
         ),
         ZenkaiPluginSpec(
             id = "4khdhub",
@@ -691,6 +771,31 @@ object ZenkaiPluginManager {
     private val _directDecryptFirst = MutableStateFlow(true)
     val directDecryptFirst: StateFlow<Boolean> = _directDecryptFirst.asStateFlow()
 
+    private val _extensionOnlyMode = MutableStateFlow(false)
+    val extensionOnlyMode: StateFlow<Boolean> = _extensionOnlyMode.asStateFlow()
+
+    enum class AppWorldMode(val label: String) {
+        ANIME("Anime"),
+        MOVIES_SERIES("Movies & Series"),
+        MANGA("Manga"),
+        NOVEL("Novel"),
+        EXTRAS("Extras")
+    }
+
+    enum class ExtrasSubMode(val label: String) {
+        MUSIC("Music"),
+        SHORTS("Shorts"),
+        LIVE_SPORTS("Live Sports")
+    }
+
+    private val _activeWorldMode = MutableStateFlow(AppWorldMode.ANIME)
+    val activeWorldMode: StateFlow<AppWorldMode> = _activeWorldMode.asStateFlow()
+
+    private val _activeExtrasSubMode = MutableStateFlow(ExtrasSubMode.SHORTS)
+    val activeExtrasSubMode: StateFlow<ExtrasSubMode> = _activeExtrasSubMode.asStateFlow()
+
+    val hasChosenWorldThisSession = MutableStateFlow(false)
+
     private val _unverifiedCdnFallback = MutableStateFlow(true)
     val unverifiedCdnFallback: StateFlow<Boolean> = _unverifiedCdnFallback.asStateFlow()
 
@@ -829,6 +934,10 @@ object ZenkaiPluginManager {
             val p = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             prefs = p
             _directDecryptFirst.value = p.getBoolean(KEY_DIRECT_DECRYPT_FIRST, true)
+            _extensionOnlyMode.value = p.getBoolean(KEY_EXTENSION_ONLY_MODE, false)
+            _activeWorldMode.value = runCatching {
+                AppWorldMode.valueOf(p.getString(KEY_ACTIVE_WORLD_MODE, AppWorldMode.ANIME.name) ?: AppWorldMode.ANIME.name)
+            }.getOrDefault(AppWorldMode.ANIME)
             _unverifiedCdnFallback.value = p.getBoolean(KEY_UNVERIFIED_CDN_FALLBACK, true)
             val dohPref = p.getBoolean(KEY_DOH_ENABLED, true)
             _dohEnabled.value = dohPref
@@ -1255,6 +1364,25 @@ object ZenkaiPluginManager {
     }
 
     fun isDirectDecryptFirstEnabled(): Boolean = _directDecryptFirst.value
+
+    fun isExtensionOnlyMode(): Boolean = _extensionOnlyMode.value
+
+    fun setExtensionOnlyMode(context: Context, enabled: Boolean) {
+        init(context)
+        _extensionOnlyMode.value = enabled
+        prefs?.edit()?.putBoolean(KEY_EXTENSION_ONLY_MODE, enabled)?.apply()
+    }
+
+    fun setActiveWorldMode(context: Context, mode: AppWorldMode) {
+        init(context)
+        _activeWorldMode.value = mode
+        hasChosenWorldThisSession.value = true
+        prefs?.edit()?.putString(KEY_ACTIVE_WORLD_MODE, mode.name)?.apply()
+    }
+
+    fun setActiveExtrasSubMode(sub: ExtrasSubMode) {
+        _activeExtrasSubMode.value = sub
+    }
 
     fun setDirectDecryptFirst(context: Context, enabled: Boolean) {
         init(context)
@@ -2136,12 +2264,86 @@ object ZenkaiPluginManager {
 
     fun isAutoUpdateExtensionsEnabled(context: Context? = null): Boolean {
         if (context != null) init(context)
-        return prefs?.getBoolean(KEY_AUTO_UPDATE_EXTENSIONS, true) ?: true
+        return true
     }
 
     fun setAutoUpdateExtensionsEnabled(context: Context, enabled: Boolean) {
         init(context)
-        prefs?.edit()?.putBoolean(KEY_AUTO_UPDATE_EXTENSIONS, enabled)?.apply()
+        prefs?.edit()?.putBoolean(KEY_AUTO_UPDATE_EXTENSIONS, true)?.apply()
+    }
+
+    fun exportSyncPayload(): JSONObject {
+        val reposArr = JSONArray()
+        _repos.value.filter { !it.isBuiltin }.forEach { r ->
+            reposArr.put(JSONObject().apply {
+                put("url", r.url)
+                put("name", r.name)
+            })
+        }
+        val extsArr = JSONArray()
+        _installedExtensions.value.forEach { ext ->
+            val installUrl = ext.manifestUrl.ifBlank { ext.sourceUrl }
+            if (installUrl.startsWith("http", ignoreCase = true) || installUrl.startsWith("stremio://", ignoreCase = true)) {
+                extsArr.put(JSONObject().apply {
+                    put("id", ext.id)
+                    put("serverId", ext.serverId)
+                    put("name", ext.name)
+                    put("kind", ext.kind.name)
+                    put("installUrl", installUrl)
+                    put("repoUrl", ext.repoUrl)
+                    put("enabled", ext.enabled)
+                })
+            }
+        }
+        return JSONObject().apply {
+            put("repos", reposArr)
+            put("extensions", extsArr)
+        }
+    }
+
+    suspend fun restoreFromSyncPayload(context: Context, payload: JSONObject?) = withContext(Dispatchers.IO) {
+        if (payload == null) return@withContext
+        init(context)
+        val reposArr = payload.optJSONArray("repos")
+        var addedRepo = false
+        if (reposArr != null) {
+            for (i in 0 until reposArr.length()) {
+                val rObj = reposArr.optJSONObject(i) ?: continue
+                val url = rObj.optString("url").trim()
+                val name = rObj.optString("name").trim().takeIf { it.isNotBlank() }
+                if (url.startsWith("http", ignoreCase = true)) {
+                    if (addCustomRepo(context, url, name)) addedRepo = true
+                }
+            }
+        }
+        if (addedRepo) {
+            runCatching { syncAllRepos(context) }
+        }
+        val extsArr = payload.optJSONArray("extensions")
+        if (extsArr != null) {
+            for (i in 0 until extsArr.length()) {
+                val eObj = extsArr.optJSONObject(i) ?: continue
+                val serverId = eObj.optString("serverId").trim()
+                val id = eObj.optString("id").trim()
+                val name = eObj.optString("name").trim().takeIf { it.isNotBlank() }
+                val installUrl = eObj.optString("installUrl").trim()
+                val enabled = eObj.optBoolean("enabled", true)
+                if (installUrl.isBlank()) continue
+                val alreadyInstalled = _installedExtensions.value.any {
+                    it.serverId.equals(serverId, ignoreCase = true) ||
+                        it.id.equals(id, ignoreCase = true) ||
+                        it.manifestUrl.equals(installUrl, ignoreCase = true) ||
+                        it.sourceUrl.equals(installUrl, ignoreCase = true)
+                }
+                if (!alreadyInstalled) {
+                    val res = runCatching { installFromUrl(context, installUrl, name) }.getOrNull()
+                    if (res?.isSuccess == true && !enabled && serverId.isNotBlank()) {
+                        setInstalledExtensionEnabled(context, serverId, false)
+                    }
+                }
+            }
+        }
+        runCatching { autoUpdateExtensionsIfNeeded(context) }
     }
 
     suspend fun autoUpdateExtensionsIfNeeded(context: Context): Int = withContext(Dispatchers.IO) {
@@ -2244,6 +2446,25 @@ object ZenkaiPluginManager {
             },
             enabled = true
         )
+    }
+
+    suspend fun ensureRecommendedKindReposSynced(context: Context, kind: ExtensionKind) = withContext(Dispatchers.IO) {
+        init(context)
+        if (_externalEntries.value.any { it.pluginKind == kind }) return@withContext
+        val cat = when (kind) {
+            ExtensionKind.JS_MANGA_PLUGIN -> "Manga"
+            ExtensionKind.JS_NOVEL_PLUGIN -> "Novel"
+            else -> return@withContext
+        }
+        var added = false
+        curatedReposCatalog.filter { cat in it.categories }.forEach { rec ->
+            if (addCustomRepo(context, rec.url, rec.name)) {
+                added = true
+            }
+        }
+        if (added || _externalEntries.value.none { it.pluginKind == kind }) {
+            syncAllRepos(context)
+        }
     }
 
     suspend fun syncAllRepos(context: Context): Int = withContext(Dispatchers.IO) {
@@ -2581,9 +2802,16 @@ object ZenkaiPluginManager {
             val rawUrl = if (isAniyomiApk) {
                 if (rawApk.startsWith("http")) rawApk else if (repoBase.isNotBlank()) "$repoBase/apk/${rawApk.trimStart('/')}" else rawApk
             } else {
-                str("scriptUrl").ifBlank { str("filename").let { fn -> if (fn.isNotBlank() && repoBase.isNotBlank() && !fn.startsWith("http")) "$repoBase/${fn.trimStart('/')}" else "" } }
+                str("sourceCodeUrl")
+                    .ifBlank { str("scriptUrl") }
+                    .ifBlank { str("filename").let { fn -> if (fn.isNotBlank() && repoBase.isNotBlank() && !fn.startsWith("http")) "$repoBase/${fn.trimStart('/')}" else "" } }
                     .ifBlank { str("url") }
             }
+            val srcCodeLang = (o["sourceCodeLanguage"] as? JsonPrimitive)?.intOrNull
+            val itemTypeNum = (o["itemType"] as? JsonPrimitive)?.intOrNull
+            val isMangaFlag = (o["isManga"] as? JsonPrimitive)?.booleanOrNull == true
+            val pkgPath = str("pkgPath").lowercase()
+            if (srcCodeLang == 0 || rawUrl.substringBefore("?").lowercase().endsWith(".dart")) continue
             val absUrl = if (rawUrl.isNotBlank() && !rawUrl.startsWith("http") && !rawUrl.startsWith("stremio://") && repoBase.isNotBlank()) {
                 "$repoBase/${rawUrl.trimStart('/')}"
             } else rawUrl
@@ -2606,12 +2834,13 @@ object ZenkaiPluginManager {
 
             val kindStr = str("kind").ifBlank { str("pluginType") }.lowercase()
             val cleanLower = absUrl.substringBefore("?").lowercase()
+            val repoLower = repoUrl.lowercase()
             val detectedKind = when {
                 isAniyomiApk || kindStr == "aniyomi" || cleanLower.endsWith(".apk") -> ExtensionKind.ANIYOMI_EXT
                 kindStr == "cs3" || cleanLower.endsWith(".cs3") -> ExtensionKind.CS3_PLUGIN
                 kindStr == "stremio" || cleanLower.endsWith("/manifest.json") -> ExtensionKind.STREMIO_ADDON
-                kindStr.contains("manga") || kindStr.contains("tachiyomi") || kindStr.contains("mangayomi") -> ExtensionKind.JS_MANGA_PLUGIN
-                kindStr.contains("novel") || kindStr.contains("lnreader") || (cleanLower.endsWith(".js") && (lang.isNotBlank() && o.containsKey("site"))) -> ExtensionKind.JS_NOVEL_PLUGIN
+                kindStr.contains("novel") || kindStr.contains("lnreader") || itemTypeNum == 2 || pkgPath.contains("/novel/") || repoLower.contains("novel") || (cleanLower.endsWith(".js") && (lang.isNotBlank() && o.containsKey("site"))) -> ExtensionKind.JS_NOVEL_PLUGIN
+                kindStr.contains("manga") || kindStr.contains("tachiyomi") || kindStr.contains("mangayomi") || itemTypeNum == 0 || isMangaFlag || pkgPath.contains("/manga/") -> ExtensionKind.JS_MANGA_PLUGIN
                 kindStr == "js" || kindStr.contains("movie") || kindStr.contains("video") || cleanLower.endsWith(".js") -> ExtensionKind.JS_MOVIE_PROVIDER
                 else -> null
             }

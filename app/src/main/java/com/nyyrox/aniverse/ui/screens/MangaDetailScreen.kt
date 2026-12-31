@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -54,12 +55,17 @@ import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.AutoStories
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.BookmarkBorder
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Checklist
 import androidx.compose.material.icons.filled.ChevronLeft
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Clear
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DownloadDone
 import androidx.compose.material.icons.filled.FileDownload
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.RadioButtonUnchecked
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
@@ -164,6 +170,9 @@ fun MangaDetailScreen(
         cleanManga.startsWith("ds_") || cleanManga.startsWith("md_")
     }
 
+    var extMatches by remember { mutableStateOf<List<MangaRepository.ExtensionMangaSourceMatch>>(emptyList()) }
+    var activeExtPluginId by remember { mutableStateOf<String?>(null) }
+
     var selectedShow by remember {
         mutableStateOf<ServerShowItem?>(
             if (isExplicitServerShow) {
@@ -194,10 +203,17 @@ fun MangaDetailScreen(
     var sortAscending by remember { mutableStateOf(false) } // latest first by default
     var chapterSearch by remember { mutableStateOf("") }
     var isSynopsisExpanded by remember { mutableStateOf(false) }
+    var selectionMode by remember { mutableStateOf(false) }
+    var selectedChapterIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    val readVersion = vm.mangaReadVersion
+    val readChapterSet = remember(readVersion, currentMangaId) { vm.getReadMangaChapters(currentMangaId) }
     val downloadTasks by vm.downloadManager.tasks.collectAsState()
 
     BackHandler(enabled = true) {
-        if (selectedShow != null && foundServerShows.isNotEmpty()) {
+        if (selectionMode) {
+            selectionMode = false
+            selectedChapterIds = emptySet()
+        } else if (selectedShow != null && foundServerShows.isNotEmpty()) {
             selectedShow = null
         } else {
             onBack()
@@ -793,7 +809,9 @@ fun MangaDetailScreen(
                                                 text = "Latest · Ch. ${latestChapter.number}",
                                                 color = p.text,
                                                 fontSize = 12.sp,
-                                                fontWeight = FontWeight.SemiBold
+                                                fontWeight = FontWeight.SemiBold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
                                             )
                                         }
                                     }
@@ -1036,7 +1054,9 @@ fun MangaDetailScreen(
                                                 text = targetSource.displayName,
                                                 color = serverPillText,
                                                 fontSize = 12.sp,
-                                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
+                                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
                                             )
                                         }
                                     }
@@ -1071,7 +1091,9 @@ fun MangaDetailScreen(
                                                     text = ed.title,
                                                     color = if (isEditionActive) p.onAccent else p.text,
                                                     fontSize = 11.5.sp,
-                                                    fontWeight = if (isEditionActive) FontWeight.Bold else FontWeight.Normal
+                                                    fontWeight = if (isEditionActive) FontWeight.Bold else FontWeight.Normal,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
                                                 )
                                             }
                                         }
@@ -1468,57 +1490,216 @@ fun MangaDetailScreen(
                             }
                         }
 
-                        // Batch Download Controls Row
+                        // Batch Download & Mass-Select Controls Row
                         item("manga_batch_downloads") {
-                            Row(
+                            val effectivePoster = info?.poster ?: vm.pendingMangaPosterHint.orEmpty()
+                            val effectiveTitle = info?.title ?: vm.pendingMangaTitleHint ?: "Manga"
+                            Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 20.dp, vertical = 6.dp),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalAlignment = Alignment.CenterVertically
+                                    .padding(vertical = 6.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                val effectivePoster = info?.poster ?: vm.pendingMangaPosterHint.orEmpty()
-                                val effectiveTitle = info?.title ?: vm.pendingMangaTitleHint ?: "Manga"
-
-                                Box(
-                                    modifier = Modifier
-                                        .mochyPress {
-                                            val targetChapters = filteredChapters.filter { ch ->
-                                                !vm.downloadManager.isMangaChapterDownloaded(currentMangaId, ch.chapterId)
-                                            }.take(10)
-                                            if (targetChapters.isNotEmpty()) {
-                                                vm.downloadMangaChaptersBatch(currentMangaId, effectiveTitle, effectivePoster, targetChapters)
+                                LazyRow(
+                                    contentPadding = PaddingValues(horizontal = 20.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    item("btn_dl_10") {
+                                        Box(
+                                            modifier = Modifier
+                                                .mochyPress {
+                                                    val targetChapters = filteredChapters.filter { ch ->
+                                                        !vm.downloadManager.isMangaChapterDownloaded(currentMangaId, ch.chapterId)
+                                                    }.take(10)
+                                                    if (targetChapters.isNotEmpty()) {
+                                                        vm.downloadMangaChaptersBatch(currentMangaId, effectiveTitle, effectivePoster, targetChapters)
+                                                    }
+                                                }
+                                                .clip(CircleShape)
+                                                .background(if (p.dark) Color(0xFF1C1C1F) else p.flatFill)
+                                                .padding(horizontal = 14.dp, vertical = 8.dp)
+                                        ) {
+                                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                                Icon(Icons.Default.FileDownload, contentDescription = null, tint = p.text, modifier = Modifier.size(14.dp))
+                                                Spacer(Modifier.width(5.dp))
+                                                Text("Download 10", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = p.text)
                                             }
                                         }
-                                        .clip(CircleShape)
-                                        .background(if (p.dark) Color(0xFF1C1C1F) else p.flatFill)
-                                        .padding(horizontal = 14.dp, vertical = 8.dp)
-                                ) {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Icon(Icons.Default.FileDownload, contentDescription = null, tint = p.text, modifier = Modifier.size(14.dp))
-                                        Spacer(Modifier.width(5.dp))
-                                        Text("Download 10", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = p.text)
+                                    }
+
+                                    item("btn_dl_all") {
+                                        Box(
+                                            modifier = Modifier
+                                                .mochyPress {
+                                                    val targetChapters = filteredChapters.filter { ch ->
+                                                        !vm.downloadManager.isMangaChapterDownloaded(currentMangaId, ch.chapterId)
+                                                    }
+                                                    if (targetChapters.isNotEmpty()) {
+                                                        vm.downloadMangaChaptersBatch(currentMangaId, effectiveTitle, effectivePoster, targetChapters)
+                                                    }
+                                                }
+                                                .clip(CircleShape)
+                                                .background(if (p.dark) Color(0xFF1C1C1F) else p.flatFill)
+                                                .padding(horizontal = 14.dp, vertical = 8.dp)
+                                        ) {
+                                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                                Icon(Icons.Default.DownloadDone, contentDescription = null, tint = p.text, modifier = Modifier.size(13.dp))
+                                                Spacer(Modifier.width(4.dp))
+                                                Text("Download All (${filteredChapters.size})", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = p.text)
+                                            }
+                                        }
+                                    }
+
+                                    item("btn_select_mode") {
+                                        Box(
+                                            modifier = Modifier
+                                                .mochyPress {
+                                                    selectionMode = !selectionMode
+                                                    if (!selectionMode) selectedChapterIds = emptySet()
+                                                }
+                                                .clip(CircleShape)
+                                                .background(
+                                                    if (selectionMode) p.accentA
+                                                    else if (p.dark) Color(0xFF1C1C1F) else p.flatFill
+                                                )
+                                                .padding(horizontal = 14.dp, vertical = 8.dp)
+                                        ) {
+                                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                                Icon(
+                                                    if (selectionMode) Icons.Default.Close else Icons.Default.Checklist,
+                                                    contentDescription = null,
+                                                    tint = if (selectionMode) Color.White else p.text,
+                                                    modifier = Modifier.size(14.dp)
+                                                )
+                                                Spacer(Modifier.width(5.dp))
+                                                Text(
+                                                    text = if (selectionMode) "Cancel (${selectedChapterIds.size})" else "Select",
+                                                    fontSize = 11.5.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = if (selectionMode) Color.White else p.text
+                                                )
+                                            }
+                                        }
                                     }
                                 }
 
-                                Box(
-                                    modifier = Modifier
-                                        .mochyPress {
-                                            val targetChapters = filteredChapters.filter { ch ->
-                                                !vm.downloadManager.isMangaChapterDownloaded(currentMangaId, ch.chapterId)
-                                            }
-                                            if (targetChapters.isNotEmpty()) {
-                                                vm.downloadMangaChaptersBatch(currentMangaId, effectiveTitle, effectivePoster, targetChapters)
+                                if (selectionMode) {
+                                    LazyRow(
+                                        contentPadding = PaddingValues(horizontal = 20.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        item("sel_range") {
+                                            val canRange = selectedChapterIds.size >= 2 || (selectedChapterIds.size == 1 && historyItem != null)
+                                            Box(
+                                                modifier = Modifier
+                                                    .mochyPress {
+                                                        val indices = filteredChapters.mapIndexedNotNull { index, ch ->
+                                                            if (selectedChapterIds.contains(ch.chapterId)) index else null
+                                                        }.toMutableList()
+                                                        if (indices.size == 1 && historyItem != null) {
+                                                            val histClean = com.nyyrox.aniverse.data.manga.MangaRepository.cleanChapterId(historyItem.chapterId)
+                                                            val histIdx = filteredChapters.indexOfFirst {
+                                                                it.chapterId == historyItem.chapterId ||
+                                                                    com.nyyrox.aniverse.data.manga.MangaRepository.cleanChapterId(it.chapterId) == histClean
+                                                            }
+                                                            if (histIdx >= 0) indices.add(histIdx)
+                                                        }
+                                                        if (indices.size >= 2) {
+                                                            val minI = indices.min()
+                                                            val maxI = indices.max()
+                                                            selectedChapterIds = selectedChapterIds + filteredChapters.subList(minI, maxI + 1).map { it.chapterId }
+                                                        }
+                                                    }
+                                                    .clip(CircleShape)
+                                                    .background(if (p.dark) Color(0xFF1C1C1F) else p.flatFill)
+                                                    .padding(horizontal = 12.dp, vertical = 7.dp)
+                                            ) {
+                                                Text(
+                                                    "Fill Range",
+                                                    fontSize = 11.5.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = if (canRange) p.text else p.textMuted.copy(alpha = 0.45f)
+                                                )
                                             }
                                         }
-                                        .clip(CircleShape)
-                                        .background(if (p.dark) Color(0xFF1C1C1F) else p.flatFill)
-                                        .padding(horizontal = 14.dp, vertical = 8.dp)
-                                ) {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Icon(Icons.Default.DownloadDone, contentDescription = null, tint = p.text, modifier = Modifier.size(13.dp))
-                                        Spacer(Modifier.width(4.dp))
-                                        Text("Download All (${filteredChapters.size})", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = p.text)
+
+                                        item("sel_all") {
+                                            Box(
+                                                modifier = Modifier
+                                                    .mochyPress {
+                                                        selectedChapterIds = filteredChapters.map { it.chapterId }.toSet()
+                                                    }
+                                                    .clip(CircleShape)
+                                                    .background(if (p.dark) Color(0xFF1C1C1F) else p.flatFill)
+                                                    .padding(horizontal = 12.dp, vertical = 7.dp)
+                                            ) {
+                                                Text("All", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = p.text)
+                                            }
+                                        }
+
+                                        item("sel_clear") {
+                                            Box(
+                                                modifier = Modifier
+                                                    .mochyPress { selectedChapterIds = emptySet() }
+                                                    .clip(CircleShape)
+                                                    .background(if (p.dark) Color(0xFF1C1C1F) else p.flatFill)
+                                                    .padding(horizontal = 12.dp, vertical = 7.dp)
+                                            ) {
+                                                Text("Clear", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = p.textMuted)
+                                            }
+                                        }
+
+                                        item("sel_mark_read") {
+                                            val hasSel = selectedChapterIds.isNotEmpty()
+                                            Box(
+                                                modifier = Modifier
+                                                    .mochyPress {
+                                                        if (hasSel) {
+                                                            val targets = filteredChapters.filter { selectedChapterIds.contains(it.chapterId) }
+                                                            vm.setMangaChaptersRead(currentMangaId, effectiveTitle, targets, read = true, allChapters = chapters)
+                                                            selectedChapterIds = emptySet()
+                                                            selectionMode = false
+                                                        }
+                                                    }
+                                                    .clip(CircleShape)
+                                                    .background(if (hasSel) p.accentA else p.chipBg)
+                                                    .padding(horizontal = 12.dp, vertical = 7.dp)
+                                            ) {
+                                                Text(
+                                                    "Mark Read",
+                                                    fontSize = 11.5.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = if (hasSel) Color.White else p.textMuted
+                                                )
+                                            }
+                                        }
+
+                                        item("sel_mark_unread") {
+                                            val hasSel = selectedChapterIds.isNotEmpty()
+                                            Box(
+                                                modifier = Modifier
+                                                    .mochyPress {
+                                                        if (hasSel) {
+                                                            val targets = filteredChapters.filter { selectedChapterIds.contains(it.chapterId) }
+                                                            vm.setMangaChaptersRead(currentMangaId, effectiveTitle, targets, read = false, allChapters = chapters)
+                                                            selectedChapterIds = emptySet()
+                                                            selectionMode = false
+                                                        }
+                                                    }
+                                                    .clip(CircleShape)
+                                                    .background(if (p.dark) Color(0xFF2A181B) else Color(0xFFFFE5E8))
+                                                    .padding(horizontal = 12.dp, vertical = 7.dp)
+                                            ) {
+                                                Text(
+                                                    "Mark Unread",
+                                                    fontSize = 11.5.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = if (hasSel) Color(0xFFFF5A6E) else p.textMuted
+                                                )
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -1542,114 +1723,66 @@ fun MangaDetailScreen(
                             }
                         }
                     } else {
-                        items(currentChunkChapters.chunked(2), key = { pair -> pair.first().chapterId }) { pair ->
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 20.dp, vertical = 4.dp),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                for (chapter in pair) {
-                                    val isRead = historyItem != null && historyItem.chapterId == chapter.chapterId
-                                    val isDownloaded = remember(downloadTasks, chapter.chapterId) {
-                                        vm.downloadManager.isMangaChapterDownloaded(currentMangaId, chapter.chapterId)
-                                    }
-                                    val cleanM = com.nyyrox.aniverse.data.manga.MangaRepository.cleanWeebId(currentMangaId)
-                                    val cleanCh = com.nyyrox.aniverse.data.manga.MangaRepository.cleanChapterId(chapter.chapterId)
-                                    val isDownloading = remember(downloadTasks, chapter.chapterId) {
-                                        downloadTasks.any {
-                                            (it.itemId == currentMangaId || it.itemId == cleanM) &&
-                                            (it.chapterId == chapter.chapterId || it.chapterId == cleanCh) &&
-                                            it.status == DownloadStatus.DOWNLOADING
-                                        }
-                                    }
-
-                                    val cardBg = if (p.dark) {
-                                        if (isRead) Color(0xFF141416) else Color(0xFF1C1C1F)
-                                    } else p.flatFill
-
-                                    Box(
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .mochyPress { onReadChapter(currentMangaId, chapter.chapterId) }
-                                            .clip(RoundedCornerShape(16.dp))
-                                            .background(cardBg)
-                                            .padding(horizontal = 14.dp, vertical = 12.dp)
-                                    ) {
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.SpaceBetween
-                                        ) {
-                                            Column(modifier = Modifier.weight(1f)) {
-                                                val cleanNum = if (chapter.number.endsWith(".0")) chapter.number.dropLast(2) else chapter.number
-                                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                                    Text(
-                                                        text = "Ch. $cleanNum",
-                                                        color = if (isRead) p.textMuted else p.text,
-                                                        fontSize = 13.5.sp,
-                                                        fontWeight = FontWeight.Bold
-                                                    )
-                                                    if (isRead) {
-                                                        Spacer(Modifier.width(5.dp))
-                                                        Box(
-                                                            modifier = Modifier
-                                                                .size(5.dp)
-                                                                .clip(CircleShape)
-                                                                .background(p.accentA)
-                                                        )
-                                                    }
-                                                }
-                                                val subText = if (!chapter.title.isNullOrBlank() && chapter.title != chapter.number) {
-                                                    chapter.title
-                                                } else {
-                                                    "Chapter $cleanNum"
-                                                }
-                                                Text(
-                                                    text = subText,
-                                                    color = p.textMuted,
-                                                    fontSize = 11.sp,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis
-                                                )
-                                            }
-
-                                            // Compact download button
-                                            if (isDownloading) {
-                                                CircularProgressIndicator(
-                                                    color = p.accentA,
-                                                    strokeWidth = 2.dp,
-                                                    modifier = Modifier.size(16.dp).padding(1.dp)
-                                                )
-                                            } else {
-                                                IconButton(
-                                                    onClick = {
-                                                        if (!isDownloaded) {
-                                                            vm.downloadMangaChapter(
-                                                                mangaId = currentMangaId,
-                                                                mangaTitle = info?.title ?: vm.pendingMangaTitleHint ?: "Manga",
-                                                                mangaPoster = info?.poster ?: vm.pendingMangaPosterHint,
-                                                                chapter = chapter
-                                                            )
-                                                        }
-                                                    },
-                                                    modifier = Modifier.size(24.dp)
-                                                ) {
-                                                    Icon(
-                                                        imageVector = if (isDownloaded) Icons.Default.DownloadDone else Icons.Default.FileDownload,
-                                                        contentDescription = if (isDownloaded) "Downloaded" else "Download",
-                                                        tint = if (isDownloaded) p.rating else p.textMuted.copy(alpha = 0.5f),
-                                                        modifier = Modifier.size(15.dp)
-                                                    )
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                                if (pair.size == 1) {
-                                    Spacer(modifier = Modifier.weight(1f))
+                        items(currentChunkChapters.distinctBy { it.chapterId }, key = { it.chapterId }) { chapter ->
+                            val cleanM = com.nyyrox.aniverse.data.manga.MangaRepository.cleanWeebId(currentMangaId)
+                            val cleanCh = com.nyyrox.aniverse.data.manga.MangaRepository.cleanChapterId(chapter.chapterId)
+                            val cleanHistCh = historyItem?.chapterId?.let {
+                                com.nyyrox.aniverse.data.manga.MangaRepository.cleanChapterId(it)
+                            }
+                            val isCurrent = historyItem != null && (
+                                historyItem.chapterId == chapter.chapterId ||
+                                    (cleanHistCh != null && cleanHistCh == cleanCh)
+                                )
+                            val isRead = isCurrent ||
+                                readChapterSet.contains(chapter.chapterId) ||
+                                readChapterSet.contains(cleanCh)
+                            val isDownloaded = remember(downloadTasks, chapter.chapterId) {
+                                vm.downloadManager.isMangaChapterDownloaded(currentMangaId, chapter.chapterId)
+                            }
+                            val isDownloading = remember(downloadTasks, chapter.chapterId) {
+                                downloadTasks.any {
+                                    (it.itemId == currentMangaId || it.itemId == cleanM) &&
+                                        (it.chapterId == chapter.chapterId || it.chapterId == cleanCh) &&
+                                        it.status == DownloadStatus.DOWNLOADING
                                 }
                             }
+                            val cleanNum = if (chapter.number.endsWith(".0")) chapter.number.dropLast(2) else chapter.number
+                            val chTitle = if (!chapter.title.isNullOrBlank() && chapter.title != chapter.number) {
+                                "Ch. $cleanNum · ${chapter.title}"
+                            } else {
+                                "Chapter $cleanNum"
+                            }
+                            com.nyyrox.aniverse.ui.components.ZenkaiChapterRow(
+                                p = p,
+                                title = chTitle,
+                                subtitle = chapter.releaseDate,
+                                isRead = isRead,
+                                isCurrent = isCurrent,
+                                isDownloaded = isDownloaded,
+                                isDownloading = isDownloading,
+                                onClick = {
+                                    if (selectionMode) {
+                                        selectedChapterIds = if (selectedChapterIds.contains(chapter.chapterId)) {
+                                            selectedChapterIds - chapter.chapterId
+                                        } else {
+                                            selectedChapterIds + chapter.chapterId
+                                        }
+                                    } else {
+                                        onReadChapter(currentMangaId, chapter.chapterId)
+                                    }
+                                },
+                                onDownloadClick = {
+                                    if (!isDownloaded) {
+                                        vm.downloadMangaChapter(
+                                            mangaId = currentMangaId,
+                                            mangaTitle = info?.title ?: vm.pendingMangaTitleHint ?: "Manga",
+                                            mangaPoster = info?.poster ?: vm.pendingMangaPosterHint,
+                                            chapter = chapter
+                                        )
+                                    }
+                                },
+                                modifier = Modifier.padding(horizontal = 18.dp, vertical = 4.dp)
+                            )
                         }
                     }
 

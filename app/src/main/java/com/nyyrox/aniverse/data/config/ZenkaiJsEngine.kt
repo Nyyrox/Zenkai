@@ -242,10 +242,74 @@ object ZenkaiJsEngine {
             return {};
         }
         function __zenkaiResolveTarget() {
+            if (typeof DefaultExtension === "function") {
+                try { return new DefaultExtension(); } catch (_) {}
+            }
             var exp = (module && module.exports) || exports;
             if (exp && exp.__esModule && exp.default !== undefined) return exp.default;
             return (exp && exp.default) || (exports && exports.default) || exp || {};
         }
+        function SharedPreferences() {}
+        SharedPreferences.prototype.get = function(k) { return ""; };
+        function MProvider() {
+            this.source = (typeof mangayomiSources !== "undefined" && Array.isArray(mangayomiSources) && mangayomiSources[0]) ? mangayomiSources[0] : {};
+        }
+        function Client() {}
+        Client.prototype.get = function(url, headers) {
+            return zenkaiHost.httpRequest("GET", String(url), "", headers ? JSON.stringify(headers) : "{}")
+                .then(function(raw) {
+                    var res = JSON.parse(raw || "{}");
+                    return { body: String(res.body || ""), statusCode: Number(res.status || 0), headers: res.headers || {} };
+                });
+        };
+        Client.prototype.post = function(url, headers, body) {
+            var bStr = typeof body === "string" ? body : JSON.stringify(body || {});
+            return zenkaiHost.httpRequest("POST", String(url), bStr, headers ? JSON.stringify(headers) : "{}")
+                .then(function(raw) {
+                    var res = JSON.parse(raw || "{}");
+                    return { body: String(res.body || ""), statusCode: Number(res.status || 0), headers: res.headers || {} };
+                });
+        };
+        function __MyElement(wrapped) {
+            this._w = wrapped;
+        }
+        Object.defineProperty(__MyElement.prototype, "text", {
+            get: function() { return this._w ? String(this._w.text() || "") : ""; }
+        });
+        Object.defineProperty(__MyElement.prototype, "getSrc", {
+            get: function() {
+                if (!this._w) return "";
+                return String(this._w.attr("src") || this._w.attr("data-src") || this._w.attr("data-lazy-src") || "");
+            }
+        });
+        Object.defineProperty(__MyElement.prototype, "getHref", {
+            get: function() { return this._w ? String(this._w.attr("href") || "") : ""; }
+        });
+        __MyElement.prototype.attr = function(name) { return this._w ? String(this._w.attr(name) || "") : ""; };
+        __MyElement.prototype.select = function(sel) {
+            if (!this._w) return [];
+            var found = this._w.find(sel);
+            var out = [];
+            for (var i = 0; i < found.length; i++) out.push(new __MyElement(this._w._wrap(found[i])));
+            return out;
+        };
+        __MyElement.prototype.selectFirst = function(sel) {
+            var list = this.select(sel);
+            return list.length > 0 ? list[0] : new __MyElement(null);
+        };
+        function Document(html) {
+            this._$ = cheerio.load(String(html || ""));
+        }
+        Document.prototype.select = function(sel) {
+            var found = this._$(sel);
+            var out = [];
+            for (var i = 0; i < found.length; i++) out.push(new __MyElement(this._$(found[i])));
+            return out;
+        };
+        Document.prototype.selectFirst = function(sel) {
+            var list = this.select(sel);
+            return list.length > 0 ? list[0] : new __MyElement(null);
+        };
         function btoa(str) { return zenkaiHost.b64Encode(String(str)); }
         function atob(str) { return zenkaiHost.b64Decode(String(str)); }
         function httpGet(url, headers) {
@@ -850,12 +914,12 @@ object ZenkaiJsEngine {
         for (i in 0 until arr.length()) {
             val o = arr.optJSONObject(i) ?: continue
             val name = o.optString("name").ifBlank { o.optString("title") }.trim()
-            val path = o.optString("path").ifBlank { o.optString("url") }.ifBlank { o.optString("slug") }.trim()
+            val path = o.optString("path").ifBlank { o.optString("url") }.ifBlank { o.optString("link") }.ifBlank { o.optString("slug") }.trim()
             if (name.isBlank() || path.isBlank()) continue
             out += NovelItem(
                 slug = prefixNovelPath(pluginId, path),
                 title = name,
-                cover = o.optString("cover"),
+                cover = o.optString("cover").ifBlank { o.optString("imageUrl") },
                 stats = o.optString("author").takeIf { it.isNotBlank() },
                 rating = null,
                 source = sourceId
@@ -869,11 +933,20 @@ object ZenkaiJsEngine {
         val callJs = """
             (async function() {
                 var target = __zenkaiResolveTarget();
-                var fn = (target && typeof target.popularNovels === 'function' ? target.popularNovels.bind(target) : null)
-                    || (typeof popularNovels === 'function' ? popularNovels : null);
-                if (!fn) return '[]';
-                var list = await fn($page, {});
-                return JSON.stringify(Array.isArray(list) ? list : []);
+                if (target && typeof target.popularNovels === 'function') {
+                    var list = await target.popularNovels($page, {});
+                    return JSON.stringify(Array.isArray(list) ? list : []);
+                }
+                if (typeof popularNovels === 'function') {
+                    var list2 = await popularNovels($page, {});
+                    return JSON.stringify(Array.isArray(list2) ? list2 : []);
+                }
+                if (target && typeof target.getPopular === 'function') {
+                    var res = await target.getPopular($page);
+                    var items = Array.isArray(res) ? res : (res && Array.isArray(res.list) ? res.list : []);
+                    return JSON.stringify(items);
+                }
+                return '[]';
             })();
         """.trimIndent()
         val res = executeQuickJsScript(plugin.id, plugin.sourceUrl, plugin.scriptCode, callJs)
@@ -886,11 +959,20 @@ object ZenkaiJsEngine {
         val callJs = """
             (async function() {
                 var target = __zenkaiResolveTarget();
-                var fn = (target && typeof target.searchNovels === 'function' ? target.searchNovels.bind(target) : null)
-                    || (typeof searchNovels === 'function' ? searchNovels : null);
-                if (!fn) return '[]';
-                var list = await fn($qJson, $page);
-                return JSON.stringify(Array.isArray(list) ? list : []);
+                if (target && typeof target.searchNovels === 'function') {
+                    var list = await target.searchNovels($qJson, $page);
+                    return JSON.stringify(Array.isArray(list) ? list : []);
+                }
+                if (typeof searchNovels === 'function') {
+                    var list2 = await searchNovels($qJson, $page);
+                    return JSON.stringify(Array.isArray(list2) ? list2 : []);
+                }
+                if (target && typeof target.search === 'function') {
+                    var res = await target.search($qJson, $page, []);
+                    var items = Array.isArray(res) ? res : (res && Array.isArray(res.list) ? res.list : []);
+                    return JSON.stringify(items);
+                }
+                return '[]';
             })();
         """.trimIndent()
         val res = executeQuickJsScript(plugin.id, plugin.sourceUrl, plugin.scriptCode, callJs)
@@ -909,6 +991,7 @@ object ZenkaiJsEngine {
                 var target = __zenkaiResolveTarget();
                 var fn = (target && typeof target.parseNovel === 'function' ? target.parseNovel.bind(target) : null)
                     || (target && typeof target.parseNovelAndChapters === 'function' ? target.parseNovelAndChapters.bind(target) : null)
+                    || (target && typeof target.getDetail === 'function' ? target.getDetail.bind(target) : null)
                     || (typeof parseNovel === 'function' ? parseNovel : null);
                 if (!fn) return '';
                 var d = await fn($pJson);
@@ -971,6 +1054,7 @@ object ZenkaiJsEngine {
             (async function() {
                 var target = __zenkaiResolveTarget();
                 var fn = (target && typeof target.parseChapter === 'function' ? target.parseChapter.bind(target) : null)
+                    || (target && typeof target.getHtmlContent === 'function' ? target.getHtmlContent.bind(target) : null)
                     || (typeof parseChapter === 'function' ? parseChapter : null);
                 if (!fn) return '';
                 var html = await fn($pJson);
@@ -1019,7 +1103,7 @@ object ZenkaiJsEngine {
         for (i in 0 until objOrArr.length()) {
             val o = objOrArr.optJSONObject(i) ?: continue
             val name = o.optString("name").ifBlank { o.optString("title") }.trim()
-            val path = o.optString("url").ifBlank { o.optString("path") }.ifBlank { o.optString("id") }.trim()
+            val path = o.optString("link").ifBlank { o.optString("url") }.ifBlank { o.optString("path") }.ifBlank { o.optString("id") }.trim()
             if (name.isBlank() || path.isBlank()) continue
             out += MangaCard(
                 id = prefixMangaPath(pluginId, path),
@@ -1039,7 +1123,8 @@ object ZenkaiJsEngine {
         val callJs = """
             (async function() {
                 var target = __zenkaiResolveTarget();
-                var fn = (target && typeof target.popularManga === 'function' ? target.popularManga.bind(target) : null)
+                var fn = (target && typeof target.getPopular === 'function' ? target.getPopular.bind(target) : null)
+                    || (target && typeof target.popularManga === 'function' ? target.popularManga.bind(target) : null)
                     || (target && typeof target.getPopularManga === 'function' ? target.getPopularManga.bind(target) : null)
                     || (target && typeof target.latestUpdates === 'function' ? target.latestUpdates.bind(target) : null)
                     || (typeof popularManga === 'function' ? popularManga : null)
@@ -1059,7 +1144,8 @@ object ZenkaiJsEngine {
         val callJs = """
             (async function() {
                 var target = __zenkaiResolveTarget();
-                var fn = (target && typeof target.searchManga === 'function' ? target.searchManga.bind(target) : null)
+                var fn = (target && typeof target.search === 'function' ? function(q, p) { return target.search(q, p, []); } : null)
+                    || (target && typeof target.searchManga === 'function' ? target.searchManga.bind(target) : null)
                     || (target && typeof target.search === 'function' ? target.search.bind(target) : null)
                     || (typeof searchManga === 'function' ? searchManga : null)
                     || (typeof search === 'function' ? search : null);

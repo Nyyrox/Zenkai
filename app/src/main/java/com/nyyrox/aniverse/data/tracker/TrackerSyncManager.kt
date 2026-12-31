@@ -3,6 +3,7 @@
 import android.util.Log
 import com.nyyrox.aniverse.data.StorageManager
 import com.nyyrox.aniverse.data.WatchlistItem
+import com.nyyrox.aniverse.data.manga.MangaBookmarkItem
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -18,14 +19,22 @@ object TrackerSyncManager {
         val errors = mutableListOf<String>()
 
         val remoteItems = mutableListOf<WatchlistItem>()
+        val remoteMangaItems = mutableListOf<MangaBookmarkItem>()
 
-        // 1. Pull AniList
+        // 1. Pull AniList (Anime + Manga)
         if (aniListAcc != null && (aniListAcc.accessToken.isNotBlank() || aniListAcc.userId > 0)) {
             try {
                 val token = aniListAcc.accessToken.takeIf { it.isNotBlank() }
                 val aniListItems = AniListTrackerClient.fetchUserAnimeList(aniListAcc.userId, token)
                 remoteItems.addAll(aniListItems)
                 totalPulled += aniListItems.size
+
+                val aniListManga = runCatching {
+                    AniListTrackerClient.fetchUserMangaList(aniListAcc.userId, token)
+                }.getOrDefault(emptyList())
+                remoteMangaItems.addAll(aniListManga)
+                totalPulled += aniListManga.size
+
                 storage.saveAniListAccount(aniListAcc.copy(lastSyncedAt = System.currentTimeMillis()))
             } catch (e: Exception) {
                 Log.e(TAG, "Error pulling from AniList", e)
@@ -33,7 +42,7 @@ object TrackerSyncManager {
             }
         }
 
-        // 2. Pull MyAnimeList
+        // 2. Pull MyAnimeList (Anime + Manga)
         if (malAcc != null && (malAcc.accessToken.isNotBlank() || malAcc.username.isNotBlank())) {
             try {
                 val malItems = if (malAcc.accessToken.isNotBlank()) {
@@ -43,6 +52,17 @@ object TrackerSyncManager {
                 }
                 remoteItems.addAll(malItems)
                 totalPulled += malItems.size
+
+                val malManga = runCatching {
+                    if (malAcc.accessToken.isNotBlank()) {
+                        MalTrackerClient.fetchUserMangaList(malAcc.accessToken)
+                    } else {
+                        MalTrackerClient.fetchUserMangaListByUsername(malAcc.username)
+                    }
+                }.getOrDefault(emptyList())
+                remoteMangaItems.addAll(malManga)
+                totalPulled += malManga.size
+
                 storage.saveMalAccount(malAcc.copy(lastSyncedAt = System.currentTimeMillis()))
             } catch (e: Exception) {
                 Log.e(TAG, "Error pulling from MAL", e)
@@ -50,7 +70,7 @@ object TrackerSyncManager {
             }
         }
 
-        if (remoteItems.isEmpty()) {
+        if (remoteItems.isEmpty() && remoteMangaItems.isEmpty()) {
             return@withContext TrackerSyncResult(totalPulled, updatedCount, errors)
         }
 
@@ -82,6 +102,15 @@ object TrackerSyncManager {
 
         val finalWatchlist = localMap.values.sortedByDescending { it.updatedAt }
         storage.saveWatchlist(finalWatchlist)
+
+        // 4. Merge & deduplicate Manga bookmarks into local storage
+        if (remoteMangaItems.isNotEmpty()) {
+            val beforeCount = storage.getMangaBookmarks().size
+            storage.mergeMangaBookmarksFromCloud(remoteMangaItems)
+            val afterCount = storage.getMangaBookmarks().size
+            updatedCount += (afterCount - beforeCount).coerceAtLeast(0)
+        }
+
         storage.saveTrackerSettings(storage.getTrackerSettings().copy(lastFullSyncTimestamp = System.currentTimeMillis()))
 
         TrackerSyncResult(totalPulled, updatedCount, errors)
@@ -155,6 +184,54 @@ object TrackerSyncManager {
                 MalTrackerClient.deleteAnimeStatus(targetMalId, malAcc.accessToken)
             } catch (e: Exception) {
                 Log.e(TAG, "Failed delete from MAL for anime $targetMalId", e)
+            }
+        }
+    }
+
+    suspend fun pushMangaProgress(
+        storage: StorageManager,
+        mangaId: String,
+        title: String,
+        chaptersRead: Int,
+        anilistId: Int? = null,
+        status: String = "CURRENT"
+    ) = withContext(Dispatchers.IO) {
+        if (chaptersRead < 0) return@withContext
+        val settings = storage.getTrackerSettings()
+        if (!settings.isAutoSyncEnabled) return@withContext
+
+        val malAcc = storage.getMalAccount()
+        if (malAcc != null && malAcc.accessToken.isNotBlank()) {
+            try {
+                val parsedMalId = mangaId.removePrefix("mal_").toIntOrNull()?.takeIf { mangaId.startsWith("mal_") }
+                    ?: title.takeIf { it.isNotBlank() && !it.equals("null", ignoreCase = true) }
+                        ?.let { MalTrackerClient.searchMangaId(it, malAcc.accessToken) }
+                if (parsedMalId != null && parsedMalId > 0) {
+                    MalTrackerClient.updateMangaStatus(
+                        malId = parsedMalId,
+                        status = status,
+                        chaptersRead = chaptersRead,
+                        accessToken = malAcc.accessToken
+                    )
+                }
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed auto-push manga progress to MAL for $title ($mangaId)", e)
+            }
+        }
+
+        val aniListAcc = storage.getAniListAccount()
+        val targetAlId = anilistId
+            ?: mangaId.removePrefix("al_").toIntOrNull()?.takeIf { mangaId.startsWith("al_") || mangaId.all { c -> c.isDigit() } }
+        if (aniListAcc != null && aniListAcc.accessToken.isNotBlank() && targetAlId != null && targetAlId > 0) {
+            try {
+                AniListTrackerClient.saveMediaEntry(
+                    mediaId = targetAlId,
+                    status = status,
+                    progress = chaptersRead,
+                    token = aniListAcc.accessToken
+                )
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed auto-push manga progress to AniList for $targetAlId", e)
             }
         }
     }

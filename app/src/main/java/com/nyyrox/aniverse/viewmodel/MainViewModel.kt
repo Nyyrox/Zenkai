@@ -124,7 +124,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         com.nyyrox.aniverse.data.config.ZenkaiPluginManager.init(application.applicationContext)
         viewModelScope.launch(Dispatchers.IO) {
             runCatching {
-                com.nyyrox.aniverse.data.config.ZenkaiPluginManager.autoUpdateExtensionsIfNeeded(application.applicationContext)
+                val ctx = application.applicationContext
+                com.nyyrox.aniverse.data.config.ServerExtensionManager.checkForUpdates(ctx)
+                com.nyyrox.aniverse.data.config.ServerExtensionManager.updateAllAvailable(ctx)
+                com.nyyrox.aniverse.data.config.ZenkaiPluginManager.autoUpdateExtensionsIfNeeded(ctx)
             }
         }
     }
@@ -456,6 +459,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     var mangaSearchLoading by mutableStateOf(false); private set
 
     var mangaBookmarks by mutableStateOf<List<MangaBookmarkItem>>(emptyList()); private set
+    var mangaReadVersion by mutableStateOf(0); private set
 
     var mangaHistory by mutableStateOf<List<MangaHistoryItem>>(emptyList()); private set
 
@@ -2791,6 +2795,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val result = TrackerSyncManager.pullFromTrackers(storage)
 
                 watchlist = storage.getWatchlist()
+                mangaBookmarks = storage.getMangaBookmarks()
         movieBookmarks = storage.getMovieBookmarks()
 
                 history = storage.getHistory()
@@ -3030,19 +3035,60 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     ) {
 
         storage.recordMangaProgress(
-
             mangaId, title, poster, type,
-
             chapterId, chapterNumber, chapterTitle,
-
             pageIndex, pageCount
-
         )
-
         mangaHistory = storage.getMangaHistory()
-
+        mangaReadVersion++
+        val chNumInt = chapterNumber.toFloatOrNull()?.toInt() ?: 0
+        if (chNumInt > 0) {
+            viewModelScope.launch(Dispatchers.IO) {
+                com.nyyrox.aniverse.data.tracker.TrackerSyncManager.pushMangaProgress(
+                    storage = storage,
+                    mangaId = mangaId,
+                    title = title,
+                    chaptersRead = chNumInt
+                )
+            }
+        }
         syncDailyToCloudIfDue()
+    }
 
+    fun getReadMangaChapters(mangaId: String): Set<String> {
+        return storage.getReadMangaChapters(mangaId)
+    }
+
+    fun setMangaChaptersRead(
+        mangaId: String,
+        title: String,
+        chapters: List<com.nyyrox.aniverse.data.manga.MangaChapter>,
+        read: Boolean,
+        allChapters: List<com.nyyrox.aniverse.data.manga.MangaChapter> = emptyList()
+    ) {
+        if (chapters.isEmpty()) return
+        storage.setMangaChaptersRead(mangaId, chapters.map { it.chapterId }, read)
+        mangaReadVersion++
+
+        val readSet = storage.getReadMangaChapters(mangaId)
+        val maxReadNum = (if (allChapters.isNotEmpty()) allChapters else chapters)
+            .filter { ch ->
+                readSet.contains(ch.chapterId) ||
+                    readSet.contains(com.nyyrox.aniverse.data.manga.MangaRepository.cleanChapterId(ch.chapterId))
+            }
+            .mapNotNull { it.number.toFloatOrNull()?.toInt() }
+            .maxOrNull() ?: 0
+
+        if (maxReadNum > 0) {
+            viewModelScope.launch(Dispatchers.IO) {
+                com.nyyrox.aniverse.data.tracker.TrackerSyncManager.pushMangaProgress(
+                    storage = storage,
+                    mangaId = mangaId,
+                    title = title,
+                    chaptersRead = maxReadNum
+                )
+            }
+        }
     }
 
     fun getMangaHistoryItem(mangaId: String): MangaHistoryItem? {
@@ -3077,6 +3123,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         movieHistory = storage.getMovieHistory()
     }
 
+    private var lastMovieHistoryUiRefreshMs = 0L
+
     fun saveMovieProgress(
         id: Int,
         type: String,
@@ -3089,7 +3137,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         durationMs: Long
     ) {
         storage.saveMovieProgress(id, type, title, poster, backdrop, season, episode, positionMs, durationMs)
-        loadMovieHistory()
+        val nowMs = System.currentTimeMillis()
+        if (nowMs - lastMovieHistoryUiRefreshMs >= 15_000L || positionMs <= 2_000L) {
+            lastMovieHistoryUiRefreshMs = nowMs
+            loadMovieHistory()
+        }
 
         if (positionMs > 0L && authState is AuthState.LoggedIn) {
             val isMovie = type.equals("movie", true)
@@ -3215,6 +3267,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         storage.saveThemeSettings(updated)
 
         themeSettings = updated
+
+        com.nyyrox.aniverse.ui.theme.ZenkaiHaptics.updateReduceMotion(enabled)
 
     }
 
@@ -5006,6 +5060,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
             supabaseRepo.signOut()
 
+            lastServerStreakSyncedDate = null
+            storage.setLastCloudSyncTimestamp(0L)
+            com.nyyrox.aniverse.data.economy.WalletRepository.clearCache(getApplication())
+
             authState = AuthState.LoggedOut
             notifications = emptyList()
             cloudProfile = null
@@ -5175,7 +5233,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
                     longestStreak = effectiveLongest,
 
-                    lastActiveDate = streakEval.todayStr,
+                    lastActiveDate = if (streakRpc?.success == true) (streakRpc.lastLoginDate ?: streakEval.todayStr) else if (streakEval.isNewDay) streakEval.todayStr else (cloudLastActive ?: streakEval.todayStr),
 
                     bannerEffectId = profile.bannerEffect ?: if (isSameUser) userProfile.bannerEffectId else "none",
 
@@ -5194,16 +5252,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 storage.saveUserProfile(userProfile)
                 cloudProfile = profile.copy(
                     streakCount = effectiveStreak,
-                    lastActiveDate = streakEval.todayStr
+                    lastActiveDate = userProfile.lastActiveDate
                 )
 
-                if (streakEval.isNewDay || profile.lastActiveDate != streakEval.todayStr || (profile.streakCount ?: 0) < effectiveStreak) {
+                if (streakRpc == null) {
+                    checkDailyStreakOnResume()
+                } else if (streakEval.isNewDay || profile.lastActiveDate != streakEval.todayStr || (profile.streakCount ?: 0) < effectiveStreak) {
                     viewModelScope.launch(Dispatchers.IO) {
                         runCatching {
                             supabaseRepo.updateProfile(
                                 userId = userId,
                                 streakCount = effectiveStreak,
-                                lastActiveDate = streakEval.todayStr
+                                lastActiveDate = userProfile.lastActiveDate
                             )
                         }
                     }
@@ -5315,7 +5375,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
                             longestStreak = streakEval.newLongest,
 
-                            lastActiveDate = streakEval.todayStr,
+                            lastActiveDate = if (streakRpc?.success == true) (streakRpc.lastLoginDate ?: streakEval.todayStr) else if (streakEval.isNewDay) streakEval.todayStr else (cloudLastActive ?: streakEval.todayStr),
 
                             otakuRank = finalRank
 
@@ -5821,11 +5881,25 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
 
         viewModelScope.launch {
-            val p = try {
+            val rawP = try {
                 supabaseRepo.getPublicProfile(userId, forceRefresh = forceRefresh)
             } catch (_: Throwable) {
                 cached
             }
+            val isZenka = userId.equals("zenka", ignoreCase = true) ||
+                userId.equals("zenka-ai", ignoreCase = true) ||
+                rawP?.username.equals("zenka", ignoreCase = true)
+            val p = if (isZenka) {
+                (rawP ?: com.nyyrox.aniverse.data.supabase.CloudProfile(id = "zenka-ai")).copy(
+                    displayName = "Zenka AI",
+                    username = "zenka",
+                    bio = rawP?.bio?.takeIf { it.isNotBlank() }
+                        ?: "Your calm, anime-obsessed companion inside Zenkai. Mention @zenka for episode recaps, cast & character info, or watchlist recs.",
+                    avatarUrl = "https://zenkai.cfd/zenka-avatar.jpg",
+                    bannerUrl = "https://zenkai.cfd/zenka-banner.jpg",
+                    otakuRank = "Official AI"
+                )
+            } else rawP
             if (p != null) {
                 cacheProfile(p)
             }
@@ -7653,6 +7727,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
             basePrefsJson.put("movieHistory", movieHistArr)
             basePrefsJson.put("movieBookmarks", movieBookmarksArr)
+            basePrefsJson.put(
+                "installedExtensionsSync",
+                com.nyyrox.aniverse.data.config.ZenkaiPluginManager.exportSyncPayload()
+            )
             val syncPrefsElement = try {
                 com.nyyrox.aniverse.data.supabase.SupabaseManager.json.parseToJsonElement(basePrefsJson.toString())
             } catch (_: Exception) {
@@ -7918,6 +7996,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             }
                             if (bmList.isNotEmpty()) {
                                 storage.mergeMovieBookmarksFromCloud(bmList)
+                            }
+                        }
+                        val extSyncObj = prefsObj.optJSONObject("installedExtensionsSync")
+                        if (extSyncObj != null) {
+                            viewModelScope.launch(Dispatchers.IO) {
+                                runCatching {
+                                    com.nyyrox.aniverse.data.config.ZenkaiPluginManager.restoreFromSyncPayload(
+                                        getApplication(),
+                                        extSyncObj
+                                    )
+                                }
                             }
                         }
                     } catch (_: Exception) {}

@@ -33,7 +33,8 @@ data class SavedCaptionConfig(
     val isItalic: Boolean = false,
     val isUppercase: Boolean = false,
     val letterSpacingSp: Float = 0f,
-    val bottomPaddingDp: Float = 18f
+    val bottomPaddingDp: Float = 18f,
+    val sizeScale: Float = 1.0f
 ) {
     val textColorLong: Long get() = textColorArgb.toLong() and 0xFFFFFFFFL
     val strokeColorLong: Long get() = strokeColorArgb.toLong() and 0xFFFFFFFFL
@@ -63,6 +64,7 @@ object UserPreferences {
     private val CAPTION_IS_UPPERCASE = booleanPreferencesKey("caption_is_uppercase")
     private val CAPTION_LETTER_SPACING = floatPreferencesKey("caption_letter_spacing")
     private val CAPTION_BOTTOM_PADDING = floatPreferencesKey("caption_bottom_padding")
+    private val CAPTION_SIZE_SCALE = floatPreferencesKey("caption_size_scale")
 
     // --- Audio Language ---
     suspend fun saveAudioLanguage(context: Context, language: String) {
@@ -148,7 +150,8 @@ object UserPreferences {
                 isItalic = prefs[CAPTION_IS_ITALIC] ?: false,
                 isUppercase = prefs[CAPTION_IS_UPPERCASE] ?: false,
                 letterSpacingSp = prefs[CAPTION_LETTER_SPACING] ?: 0f,
-                bottomPaddingDp = prefs[CAPTION_BOTTOM_PADDING] ?: 18f
+                bottomPaddingDp = prefs[CAPTION_BOTTOM_PADDING] ?: 18f,
+                sizeScale = prefs[CAPTION_SIZE_SCALE] ?: 1.0f
             )
         }
 
@@ -169,7 +172,8 @@ object UserPreferences {
         isItalic: Boolean = false,
         isUppercase: Boolean = false,
         letterSpacingSp: Float = 0f,
-        bottomPaddingDp: Float = 18f
+        bottomPaddingDp: Float = 18f,
+        sizeScale: Float = 1.0f
     ) {
         context.userPrefsDataStore.edit { prefs ->
             prefs[CAPTION_FONT_SIZE] = fontSizeSp
@@ -188,6 +192,7 @@ object UserPreferences {
             prefs[CAPTION_IS_UPPERCASE] = isUppercase
             prefs[CAPTION_LETTER_SPACING] = letterSpacingSp
             prefs[CAPTION_BOTTOM_PADDING] = bottomPaddingDp
+            prefs[CAPTION_SIZE_SCALE] = sizeScale
         }
     }
 
@@ -195,12 +200,43 @@ object UserPreferences {
     private val MANGA_READER_MODE = stringPreferencesKey("manga_reader_mode")
     private val MANGA_BG_COLOR_INDEX = intPreferencesKey("manga_bg_color_index")
     private val MANGA_PAGE_GAP_INDEX = intPreferencesKey("manga_page_gap_index")
+    private val MANGA_PAGE_FLIP_ANIM = booleanPreferencesKey("manga_page_flip_anim")
+    private val MANGA_SHOW_PAGE_NUM = booleanPreferencesKey("manga_show_page_num")
+    private val MANGA_FULLSCREEN = booleanPreferencesKey("manga_fullscreen")
+    private val MANGA_KEEP_SCREEN_ON = booleanPreferencesKey("manga_keep_screen_on")
+    private val MANGA_TAP_ZONES = stringPreferencesKey("manga_tap_zones")
+    private val MANGA_SCALE_TYPE = stringPreferencesKey("manga_scale_type")
+    private val MANGA_FILTER_MODE = stringPreferencesKey("manga_filter_mode")
+    private val MANGA_BRIGHTNESS = floatPreferencesKey("manga_brightness")
 
     suspend fun saveMangaReaderSettings(context: Context, mode: String, bgColorIdx: Int, gapIdx: Int) {
         context.userPrefsDataStore.edit { prefs ->
             prefs[MANGA_READER_MODE] = mode
             prefs[MANGA_BG_COLOR_INDEX] = bgColorIdx
             prefs[MANGA_PAGE_GAP_INDEX] = gapIdx
+        }
+    }
+
+    suspend fun saveMangaReaderExtras(
+        context: Context,
+        pageFlipAnim: Boolean? = null,
+        showPageNum: Boolean? = null,
+        fullscreen: Boolean? = null,
+        keepScreenOn: Boolean? = null,
+        tapZones: String? = null,
+        scaleType: String? = null,
+        filterMode: String? = null,
+        brightness: Float? = null
+    ) {
+        context.userPrefsDataStore.edit { prefs ->
+            pageFlipAnim?.let { prefs[MANGA_PAGE_FLIP_ANIM] = it }
+            showPageNum?.let { prefs[MANGA_SHOW_PAGE_NUM] = it }
+            fullscreen?.let { prefs[MANGA_FULLSCREEN] = it }
+            keepScreenOn?.let { prefs[MANGA_KEEP_SCREEN_ON] = it }
+            tapZones?.let { prefs[MANGA_TAP_ZONES] = it }
+            scaleType?.let { prefs[MANGA_SCALE_TYPE] = it }
+            filterMode?.let { prefs[MANGA_FILTER_MODE] = it }
+            brightness?.let { prefs[MANGA_BRIGHTNESS] = it }
         }
     }
 
@@ -212,6 +248,30 @@ object UserPreferences {
 
     fun getMangaPageGapIndex(context: Context): Flow<Int> =
         context.userPrefsDataStore.data.map { prefs -> prefs[MANGA_PAGE_GAP_INDEX] ?: 1 }
+
+    fun getMangaPageFlipAnim(context: Context): Flow<Boolean> =
+        context.userPrefsDataStore.data.map { prefs -> prefs[MANGA_PAGE_FLIP_ANIM] ?: true }
+
+    fun getMangaShowPageNum(context: Context): Flow<Boolean> =
+        context.userPrefsDataStore.data.map { prefs -> prefs[MANGA_SHOW_PAGE_NUM] ?: true }
+
+    fun getMangaFullscreen(context: Context): Flow<Boolean> =
+        context.userPrefsDataStore.data.map { prefs -> prefs[MANGA_FULLSCREEN] ?: true }
+
+    fun getMangaKeepScreenOn(context: Context): Flow<Boolean> =
+        context.userPrefsDataStore.data.map { prefs -> prefs[MANGA_KEEP_SCREEN_ON] ?: false }
+
+    fun getMangaTapZones(context: Context): Flow<String> =
+        context.userPrefsDataStore.data.map { prefs -> prefs[MANGA_TAP_ZONES] ?: "DEFAULT" }
+
+    fun getMangaScaleType(context: Context): Flow<String> =
+        context.userPrefsDataStore.data.map { prefs -> prefs[MANGA_SCALE_TYPE] ?: "FIT_SCREEN" }
+
+    fun getMangaFilterMode(context: Context): Flow<String> =
+        context.userPrefsDataStore.data.map { prefs -> prefs[MANGA_FILTER_MODE] ?: "NONE" }
+
+    fun getMangaBrightness(context: Context): Flow<Float> =
+        context.userPrefsDataStore.data.map { prefs -> prefs[MANGA_BRIGHTNESS] ?: 1.0f }
 
     // --- Active Novel Source ---
     private val ACTIVE_NOVEL_SOURCE = stringPreferencesKey("active_novel_source")

@@ -5,10 +5,10 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.DownloadForOffline
-import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DownloadForOffline
+import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.outlined.FileDownload
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -79,10 +79,10 @@ internal fun DownloadButton(
                         val p = st?.progress ?: 0f
                         if (p > 0f) CircularProgressIndicator(progress = { p }, strokeWidth = 2.dp, color = MaterialTheme.colorScheme.primary)
                         else CircularProgressIndicator(strokeWidth = 2.dp, color = MaterialTheme.colorScheme.primary)
-                        Icon(Icons.Default.Close, "Cancel", Modifier.size(size * 0.28f), tint = tint)
+                        Icon(Icons.Rounded.Close, "Cancel", Modifier.size(size * 0.28f), tint = tint)
                     }
-                    DlStatus.DONE -> Icon(Icons.Default.CheckCircle, "Downloaded", tint = MaterialTheme.colorScheme.primary)
-                    DlStatus.FAILED -> Icon(Icons.Default.ErrorOutline, "Retry download", tint = MaterialTheme.colorScheme.error)
+                    DlStatus.DONE -> Icon(Icons.Rounded.CheckCircle, "Downloaded", tint = MaterialTheme.colorScheme.primary)
+                    DlStatus.FAILED -> Icon(Icons.Rounded.ErrorOutline, "Retry download", tint = MaterialTheme.colorScheme.error)
                 }
             }
         }

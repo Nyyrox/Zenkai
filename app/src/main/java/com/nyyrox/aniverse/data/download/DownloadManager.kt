@@ -1601,6 +1601,7 @@ class DownloadManager(private val context: Context) {
                         val targetServerType = when {
                             activeProvider.name.contains("vidstream", ignoreCase = true) || activeProvider.id.contains("vidstream", ignoreCase = true) -> ServerType.VIDSTREAM
                             activeProvider.name.contains("megaplay", ignoreCase = true) || activeProvider.id.contains("megaplay", ignoreCase = true) -> ServerType.MEGAPLAY
+                            activeProvider.name.contains("flixcloud 2", ignoreCase = true) || activeProvider.id.contains("flixcloud-2", ignoreCase = true) || activeProvider.id.contains("flixcloud2", ignoreCase = true) -> ServerType.FLIXCLOUD_2
                             activeProvider.name.contains("flix", ignoreCase = true) || activeProvider.id.contains("flix", ignoreCase = true) -> ServerType.FLIXCLOUD
                             activeProvider.name.contains("acdn", ignoreCase = true) || activeProvider.name.contains("animesalt", ignoreCase = true) || activeProvider.id.contains("acdn", ignoreCase = true) -> ServerType.ACDN
                             else -> null
@@ -2917,10 +2918,19 @@ class DownloadManager(private val context: Context) {
         
         for (attempt in 1..maxAttempts) {
             try {
+                val low = url.lowercase()
+                val referer = when {
+                    low.contains("mfcdn") || low.contains("mangafire") -> "https://mangafire.to/"
+                    low.contains("asura") -> "https://asuracomic.net/"
+                    low.contains("comick") || low.contains("meo") -> "https://comick.art/"
+                    low.contains("mangadex") -> "https://mangadex.org/"
+                    low.contains("demonic") || low.contains("readermc") -> "https://demonicscans.org/"
+                    else -> "https://weebcentral.com/"
+                }
                 val req = Request.Builder()
                     .url(url)
-                    .header("User-Agent", "Mozilla/5.0 Aniverse/1.0")
-                    .header("Referer", "https://weebcentral.com/")
+                    .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36")
+                    .header("Referer", referer)
                     .build()
 
                 client.newCall(req).execute().use { response ->
@@ -3046,6 +3056,55 @@ class DownloadManager(private val context: Context) {
     // ========================================================================
     // 4. MOVIE & TV SERIES DOWNLOADS
     // ========================================================================
+
+    private fun extractPlayableVideoFromZip(
+        zipFile: File,
+        targetFolder: File,
+        isTvType: Boolean,
+        season: Int,
+        episode: Int
+    ): File? {
+        return runCatching {
+            val videoExts = setOf("mp4", "mkv", "webm", "ts")
+            val entries = mutableListOf<Pair<String, Long>>()
+            java.util.zip.ZipInputStream(zipFile.inputStream().buffered()).use { zis ->
+                var e = zis.nextEntry
+                while (e != null) {
+                    if (!e.isDirectory) {
+                        val ext = e.name.substringAfterLast('.', "").lowercase()
+                        if (ext in videoExts) entries += e.name to e.size
+                    }
+                    e = zis.nextEntry
+                }
+            }
+            if (entries.isEmpty()) return null
+            val epRegex = Regex("""(?i)(?:S0*${season}\s*E0*${episode}|(?:Episode|Ep|E)[-_\s.:]*0*${episode})\b""")
+            val chosenName = if (isTvType) {
+                entries.firstOrNull { epRegex.containsMatchIn(it.first) }?.first
+                    ?: entries.maxByOrNull { it.second }?.first
+            } else {
+                entries.maxByOrNull { it.second }?.first
+            } ?: return null
+            val chosenExt = chosenName.substringAfterLast('.', "mp4").lowercase().let { if (it in videoExts) it else "mp4" }
+            val outFile = File(targetFolder, "video.$chosenExt")
+            java.util.zip.ZipInputStream(zipFile.inputStream().buffered()).use { zis ->
+                var e = zis.nextEntry
+                while (e != null) {
+                    if (!e.isDirectory && e.name == chosenName) {
+                        outFile.outputStream().buffered().use { out ->
+                            zis.copyTo(out, 65536)
+                        }
+                        break
+                    }
+                    e = zis.nextEntry
+                }
+            }
+            if (outFile.exists() && outFile.length() > 1024L) {
+                runCatching { zipFile.delete() }
+                outFile
+            } else null
+        }.getOrNull()
+    }
 
     private fun findLocalMovieVideoFile(dir: File): File? =
         File(dir, "video.mp4").takeIf { it.exists() && it.length() > 1024 }
@@ -4109,7 +4168,16 @@ class DownloadManager(private val context: Context) {
                     }
                     mirrorIdx++
                 }
-                val finalFile = downloadedFile ?: throw (lastMirrorErr ?: IllegalStateException("All mirrors failed"))
+                val rawDownloadedFile = downloadedFile ?: throw (lastMirrorErr ?: IllegalStateException("All mirrors failed"))
+                val finalFile = if (rawDownloadedFile.extension.equals("zip", ignoreCase = true) && rawDownloadedFile.exists()) {
+                    extractPlayableVideoFromZip(
+                        zipFile = rawDownloadedFile,
+                        targetFolder = targetFolder,
+                        isTvType = isTvType,
+                        season = season,
+                        episode = episode
+                    ) ?: rawDownloadedFile
+                } else rawDownloadedFile
 
                 // Download all captions matching the user's chosen language(s) alongside the movie/episode
                 val downloadedSubtitles = try {

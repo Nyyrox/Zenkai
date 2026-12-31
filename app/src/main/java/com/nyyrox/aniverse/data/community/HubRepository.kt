@@ -61,6 +61,11 @@ data class HubFollowStatus(
     val followsMe: Boolean = false
 )
 
+data class HubBattlePoll(
+    val counts: Map<Int, Int> = emptyMap(),
+    val myVote: Int? = null
+)
+
 data class HubAuthorStats(
     val postsCount: Int = 0,
     val totalLikes: Int = 0,
@@ -657,7 +662,7 @@ object HubRepository {
                     uid = "zenka-ai",
                     uname = "zenka",
                     dname = "Zenka AI",
-                    avatar = null,
+                    avatar = "https://zenkai.cfd/zenka-avatar.jpg",
                     level = 99,
                     isVerified = true,
                     ts = 0L
@@ -666,7 +671,7 @@ object HubRepository {
         } else {
             emptyList()
         }
-        if (clean.length < 3) return@withContext zenkaMatch
+        if (clean.length < 2) return@withContext zenkaMatch
         try {
             val url = "${com.nyyrox.aniverse.data.supabase.SupabaseManager.SUPABASE_URL}/rest/v1/profiles" +
                 "?select=id,username,display_name,avatar_url,level,verified" +
@@ -1073,6 +1078,49 @@ object HubRepository {
             http.newCall(req).execute().use { it.isSuccessful }
         } catch (_: Throwable) {
             false
+        }
+    }
+
+    suspend fun fetchBattlePoll(postId: Long, token: String? = null): HubBattlePoll = withContext(Dispatchers.IO) {
+        try {
+            val req = Request.Builder()
+                .url("$BASE_URL/api/hub/poll/$postId")
+                .apply { if (!token.isNullOrBlank()) header("Authorization", "Bearer $token") }
+                .get()
+                .build()
+            http.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@use HubBattlePoll()
+                val j = JSONObject(resp.body?.string() ?: "{}")
+                val cObj = j.optJSONObject("counts") ?: JSONObject()
+                val map = mutableMapOf<Int, Int>()
+                cObj.keys().forEach { k -> k.toIntOrNull()?.let { idx -> map[idx] = cObj.optInt(k, 0) } }
+                val myVote = if (j.has("myVote") && !j.isNull("myVote")) j.optInt("myVote", -1).takeIf { it >= 0 } else null
+                HubBattlePoll(counts = map, myVote = myVote)
+            }
+        } catch (_: Throwable) {
+            HubBattlePoll()
+        }
+    }
+
+    suspend fun voteBattlePoll(postId: Long, optionIdx: Int, token: String): HubBattlePoll? = withContext(Dispatchers.IO) {
+        if (token.isBlank()) return@withContext null
+        try {
+            val payload = JSONObject().put("post_id", postId).put("option_idx", optionIdx)
+            val req = Request.Builder()
+                .url("$BASE_URL/api/hub/poll/vote")
+                .header("Authorization", "Bearer $token")
+                .post(payload.toString().toRequestBody("application/json".toMediaTypeOrNull()))
+                .build()
+            http.newCall(req).execute().use { resp ->
+                val j = JSONObject(resp.body?.string() ?: "{}")
+                val cObj = j.optJSONObject("counts") ?: JSONObject()
+                val map = mutableMapOf<Int, Int>()
+                cObj.keys().forEach { k -> k.toIntOrNull()?.let { idx -> map[idx] = cObj.optInt(k, 0) } }
+                val myVote = if (j.has("myVote") && !j.isNull("myVote")) j.optInt("myVote", -1).takeIf { it >= 0 } else null
+                HubBattlePoll(counts = map, myVote = myVote)
+            }
+        } catch (_: Throwable) {
+            null
         }
     }
 }

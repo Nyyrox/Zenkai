@@ -1,5 +1,7 @@
 package com.nyyrox.aniverse.ui.screens
 
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateOffsetAsState
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -737,8 +739,10 @@ internal fun HomeHero(
             val logo = vm.tmdbArtworks[anime.id]?.logoUrl
             !logo.isNullOrBlank() && (logo.endsWith(".png", ignoreCase = true) || logo.contains("/t/p/"))
         }
-        if (filtered.isNotEmpty()) filtered else shows.filter { vm.tmdbArtworks[it.id]?.logoUrl?.isNotBlank() == true }.ifEmpty { shows }
+        if (filtered.size >= minOf(3, shows.size)) filtered else shows
     }
+    // ponytail: preload only the first 10; raise if the hero gets a longer list
+    LaunchedEffect(shows) { shows.take(10).forEach { vm.loadTmdbArtwork(it) } }
     if (tmdbPngShows.isEmpty()) return
     val count = tmdbPngShows.size
     // Unlimited loop: start in the middle of an effectively endless pager.
@@ -757,6 +761,18 @@ internal fun HomeHero(
         label = "heroPressZoom"
     )
 
+    val reduceMotion = com.nyyrox.aniverse.ui.theme.ZenkaiHaptics.reduceMotion
+    // Finger position (-1..1) drives a springy depth effect; breathing runs while idle.
+    var finger by remember { mutableStateOf(Offset.Zero) }
+    val tilt by animateOffsetAsState(
+        if (reduceMotion) Offset.Zero else finger,
+        spring(dampingRatio = 0.55f, stiffness = 180f), label = "heroTilt"
+    )
+    val breath by rememberInfiniteTransition(label = "heroBreath").animateFloat(
+        0f, if (reduceMotion) 0f else 1f,
+        infiniteRepeatable(tween(3200, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "breath"
+    )
+
     LaunchedEffect(pagerState, listScrolling, pressed, pagerState.settledPage, count) {
         if (count < 2 || listScrolling || pressed) return@LaunchedEffect
         delay(5500)
@@ -771,7 +787,8 @@ internal fun HomeHero(
         }
     }
 
-    val heroHeight = (LocalConfiguration.current.screenHeightDp * 0.68f).dp.coerceIn(440.dp, 600.dp)
+    val screenH = LocalConfiguration.current.screenHeightDp
+    val heroHeight = (screenH * 0.68f).dp.coerceIn(440.dp, 600.dp).coerceAtMost((screenH * 0.9f).dp) // landscape
 
     Box(
         modifier = Modifier
@@ -787,9 +804,16 @@ internal fun HomeHero(
                     try {
                         do {
                             val event = awaitPointerEvent(PointerEventPass.Initial)
+                            event.changes.firstOrNull { it.pressed }?.position?.let {
+                                finger = Offset(
+                                    (it.x / size.width * 2f - 1f).coerceIn(-1f, 1f),
+                                    (it.y / size.height * 2f - 1f).coerceIn(-1f, 1f)
+                                )
+                            }
                         } while (event.changes.any { it.pressed })
                     } finally {
                         pressed = false
+                        finger = Offset.Zero
                     }
                 }
             }
@@ -806,14 +830,6 @@ internal fun HomeHero(
 
             LaunchedEffect(anime.id) {
                 vm.loadTmdbArtwork(anime)
-            }
-
-            val isCurrentPage = pagerState.currentPage == page
-            val kenBurns = remember { Animatable(1f) }
-            val reduceMotion = com.nyyrox.aniverse.ui.theme.ZenkaiHaptics.reduceMotion
-            LaunchedEffect(isCurrentPage, reduceMotion) {
-                if (isCurrentPage && !reduceMotion) kenBurns.animateTo(1.10f, tween(7000, easing = LinearEasing))
-                else kenBurns.snapTo(1f)
             }
 
             // Lightweight crossfade/slide without per-frame RenderEffect blur or duplicate offscreen image passes
@@ -836,7 +852,9 @@ internal fun HomeHero(
                     .fillMaxSize()
                     .graphicsLayer {
                         val d = (page - pagerState.currentPage) - pagerState.currentPageOffsetFraction
-                        val scale = kenBurns.value * pressZoom * (1f + 0.06f * abs(d).coerceAtMost(1f))
+                        val scale = (1.08f + 0.05f * breath) * pressZoom * (1f + 0.06f * abs(d).coerceAtMost(1f))
+                        translationX = tilt.x * 10.dp.toPx()
+                        translationY = tilt.y * 8.dp.toPx()
                         scaleX = scale
                         scaleY = scale
                     }
@@ -887,8 +905,16 @@ internal fun HomeHero(
                     model = logo,
                     contentDescription = title,
                     modifier = Modifier
-                        .heightIn(max = 66.dp)
-                        .fillMaxWidth(0.72f),
+                        .heightIn(max = 96.dp)
+                        .fillMaxWidth(0.8f)
+                        .graphicsLayer {
+                            // moves against the backdrop for depth
+                            translationX = -tilt.x * 14.dp.toPx()
+                            translationY = -tilt.y * 8.dp.toPx() - breath * 5.dp.toPx()
+                            rotationY = tilt.x * 8f
+                            scaleX = 1f + 0.035f * breath
+                            scaleY = scaleX
+                        },
                     contentScale = ContentScale.Fit
                 )
             } else {

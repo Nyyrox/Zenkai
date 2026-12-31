@@ -78,7 +78,6 @@ class UnifiedNovelRepository(
             candidates.add(words.take(2).joinToString(" "))
         }
 
-        // If source specified, query that source; otherwise search across ALL sources in parallel
         val targetRepos = if (source != null) {
             listOfNotNull(repositories[source])
         } else {
@@ -107,19 +106,7 @@ class UnifiedNovelRepository(
         val allResults = mutableListOf<NovelItem>()
         val seenSlugs = mutableSetOf<String>()
         val seenKeys = mutableSetOf<String>()
-
-        val searchOutputs = deferredList.awaitAll()
-        val jsPluginResults = if (source == null) {
-            ZenkaiPluginManager.getInstalledNovelPlugins().map { jsExt ->
-                async {
-                    withTimeoutOrNull(8_000L) {
-                        ZenkaiJsEngine.searchNovels(jsExt, query.trim(), page)
-                    }.orEmpty()
-                }
-            }.awaitAll()
-        } else emptyList()
-
-        for (repoResults in (searchOutputs + jsPluginResults)) {
+        for (repoResults in deferredList.awaitAll()) {
             for (item in repoResults) {
                 val normTitle = item.title.lowercase().replace("[^a-z0-9]".toRegex(), "")
                 val key = "$normTitle:${item.source}"
@@ -130,17 +117,72 @@ class UnifiedNovelRepository(
                 }
             }
         }
-
         allResults
     }
 
-    override suspend fun getDetail(slug: String): NovelDetail? {
-        ZenkaiJsEngine.parsePrefixedNovelPath(slug)?.let { (pluginId, _) ->
-            val plugin = ZenkaiPluginManager.getInstalledNovelPlugins().firstOrNull { it.id == pluginId }
-            if (plugin != null) {
-                return ZenkaiJsEngine.fetchNovelDetailAndChapters(plugin, slug)?.first
-            }
+    data class ExtensionNovelSourceMatch(
+        val pluginId: String,
+        val pluginName: String,
+        val iconUrl: String,
+        val matchedSlug: String,
+        val matchedTitle: String,
+        val chapterCount: Int,
+        val latestChapter: String?,
+        val chapters: List<NovelChapter>
+    )
+
+    suspend fun findExtensionNovelSourcesProgressive(
+        title: String,
+        altTitles: List<String> = emptyList(),
+        onMatchFound: (ExtensionNovelSourceMatch) -> Unit,
+        onProgress: (checked: Int, total: Int) -> Unit
+    ): List<ExtensionNovelSourceMatch> = coroutineScope {
+        val exts = ZenkaiPluginManager.getInstalledNovelPlugins().filter { it.enabled }
+        if (exts.isEmpty()) {
+            onProgress(0, 0)
+            return@coroutineScope emptyList()
         }
+        val names = (listOf(title) + altTitles).map { it.trim() }.filter { it.length >= 2 }.distinct()
+        val checked = java.util.concurrent.atomic.AtomicInteger(0)
+        val out = java.util.Collections.synchronizedList(mutableListOf<ExtensionNovelSourceMatch>())
+        exts.map { ext ->
+            async {
+                var match: ExtensionNovelSourceMatch? = null
+                for (q in names) {
+                    try {
+                        val results = withTimeoutOrNull(8_000L) { ZenkaiJsEngine.searchNovels(ext, q, 1) }.orEmpty()
+                        if (results.isNotEmpty()) {
+                            val best = results.firstOrNull { it.title.equals(q, ignoreCase = true) }
+                                ?: results.firstOrNull { it.title.contains(q, ignoreCase = true) }
+                                ?: results.first()
+                            val loaded = withTimeoutOrNull(10_000L) { ZenkaiJsEngine.fetchNovelDetailAndChapters(ext, best.slug) }
+                            val chs = loaded?.second.orEmpty()
+                            match = ExtensionNovelSourceMatch(
+                                pluginId = ext.id,
+                                pluginName = ext.name,
+                                iconUrl = ext.iconUrl,
+                                matchedSlug = best.slug,
+                                matchedTitle = best.title,
+                                chapterCount = chs.size,
+                                latestChapter = chs.lastOrNull()?.number ?: chs.firstOrNull()?.number,
+                                chapters = chs
+                            )
+                            break
+                        }
+                    } catch (_: Exception) {}
+                }
+                if (match != null) {
+                    out.add(match)
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) { onMatchFound(match) }
+                }
+                val cur = checked.incrementAndGet()
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) { onProgress(cur, exts.size) }
+            }
+        }.awaitAll()
+        out.toList()
+    }
+
+    override suspend fun getDetail(slug: String): NovelDetail? {
         try {
             val res = currentRepo.getDetail(slug)
             if (res != null) return res
@@ -153,7 +195,6 @@ class UnifiedNovelRepository(
                 } catch (_: Exception) {}
             }
         }
-        // Fallback: If slug is a raw title, search across sources and resolve best match
         try {
             val queryCandidate = slug.trim()
             if (queryCandidate.length >= 2) {

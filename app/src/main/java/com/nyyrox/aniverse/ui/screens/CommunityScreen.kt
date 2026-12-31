@@ -394,50 +394,127 @@ private sealed class CmSeg {
     data class Media(val url: String, val video: Boolean, val alt: String) : CmSeg()
     data class Emoji(val url: String, val name: String) : CmSeg()
     data class Link(val url: String) : CmSeg()
+    data class ZenkaCard(val title: String, val subtitle: String, val imageUrl: String, val linkUrl: String) : CmSeg()
+    data class ZenkaVideo(val videoId: String, val title: String, val thumbUrl: String, val source: String, val duration: String, val url: String) : CmSeg()
+    data class ZenkaVs(val nameA: String, val imgA: String, val nameB: String, val imgB: String, val winProbA: Int, val winner: String, val summary: String) : CmSeg()
 }
 
-// "[EMOJI|url|name]", ":noto-<id>:", ":7tv-<id>:", "[GIF|url|title]" tokens or any bare http(s) URL
-private val CM_TOKEN = Regex("""\[EMOJI\|(https?://[^|\]\s]+)\|([^\]]*)\]|\[GIF\|(https?://[^|\]\s]+)\|([^\]]*)\]|:(noto|7tv)-([0-9A-Za-z_]+):|(https?://[^\s<>"']+)""", RegexOption.IGNORE_CASE)
+private fun cmSafeImageUrl(raw: String): String {
+    val clean = raw.trim().replaceFirst("http://", "https://")
+    return if (clean.contains("i.pinimg.com/originals/", ignoreCase = true)) {
+        clean.replace("/originals/", "/736x/", ignoreCase = true)
+    } else clean
+}
+
+// "[EMOJI|url|name]", ":noto-<id>:", ":7tv-<id>:", "[GIF|url|title]", "[ZENKA_CARD|...]", "[ZENKA_VIDEO|...]", "[ZENKA_VS|...]" or any bare http(s) URL
+private val CM_TOKEN = Regex("""\[ZENKA_CARD\|([^|\]]*)\|([^|\]]*)\|([^|\]]*)(?:\|([^\]]*))?\]|\[ZENKA_VIDEO\|([^|\]]*)\|([^|\]]*)\|([^|\]]*)\|([^|\]]*)(?:\|([^|\]]*)\|([^\]]*))?\]|\[ZENKA_VS\|([^|\]]*)\|([^|\]]*)\|([^|\]]*)\|([^|\]]*)\|([^|\]]*)\|([^|\]]*)\|([^\]]*)\]|\[EMOJI\|(https?://[^|\]\s]+)\|([^\]]*)\]|\[GIF\|(https?://[^|\]\s]+)\|([^\]]*)\]|:(noto|7tv)-([0-9A-Za-z_]+):|(https?://[^\s<>"']+)""", RegexOption.IGNORE_CASE)
 private val CM_VIDEO = Regex("""\.(mp4|webm|mov|m4v)(\?|#|$)""", RegexOption.IGNORE_CASE)
 private val CM_IMAGE = Regex("""\.(gif|jpe?g|png|webp|avif|bmp)(\?|#|$)""", RegexOption.IGNORE_CASE)
-private val CM_IMG_HOST = Regex("""^https?://(?:[\w-]+\.)?(?:giphy\.com/media|tenor\.com/|media\.tenor\.com|i\.giphy\.com|cdn\.7tv\.app)""", RegexOption.IGNORE_CASE)
+private val CM_IMG_HOST = Regex("""^https?://(?:[\w-]+\.)?(?:giphy\.com/media|tenor\.com/|media\.tenor\.com|i\.giphy\.com|cdn\.7tv\.app|i\.pinimg\.com)""", RegexOption.IGNORE_CASE)
 private val CM_TAIL = Regex("""[.,;:!?)\]]+$""")
 private val CM_GIFISH = Regex("gif|giphy|tenor", RegexOption.IGNORE_CASE)
 
-private fun parseCm(text: String): List<CmSeg> {
+private fun parseCm(rawText: String): List<CmSeg> {
+    // Collapse accidental newlines inside [ZENKA_...|...] tags and close truncated trailing [ZENKA_... tag if needed
+    var text = rawText.replace(Regex("""\[(ZENKA_(?:CARD|VIDEO|VS)\|[^\]]*)\]""")) { m ->
+        "[" + m.groupValues[1].replace(Regex("""\s*\r?\n\s*"""), "") + "]"
+    }
+    val openIdx = text.lastIndexOf("[ZENKA_")
+    if (openIdx >= 0 && text.indexOf(']', openIdx) == -1) {
+        val tail = text.substring(openIdx).replace(Regex("""\s*\r?\n\s*"""), "")
+        text = text.substring(0, openIdx) + tail + "]"
+    }
     val out = mutableListOf<CmSeg>()
     var last = 0
     for (m in CM_TOKEN.findAll(text)) {
         if (m.range.first > last) out += CmSeg.Text(text.substring(last, m.range.first))
-        val emojiTok = m.groupValues[1]
-        val gifTok = m.groupValues[3]
-        val shortKind = m.groupValues[5].lowercase()
-        val shortId = m.groupValues[6]
-        if (emojiTok.isNotEmpty()) {
-            out += CmSeg.Emoji(emojiTok, m.groupValues[2].ifBlank { "emoji" })
-        } else if (shortKind.isNotEmpty() && shortId.isNotEmpty()) {
-            val url = if (shortKind == "noto") {
-                "https://fonts.gstatic.com/s/e/notoemoji/latest/$shortId/512.webp"
-            } else {
-                "https://cdn.7tv.app/emote/$shortId/2x.webp"
-            }
-            out += CmSeg.Emoji(url, shortId)
-        } else {
-            var url = if (gifTok.isNotEmpty()) gifTok else m.groupValues[7]
-            var tail = ""
-            if (gifTok.isEmpty()) {
-                val t = CM_TAIL.find(url)
-                if (t != null) {
-                    tail = t.value
-                    url = url.dropLast(tail.length)
+        val zcTitle = m.groupValues[1].trim()
+        val zvF1 = m.groupValues[5].trim()
+        val zvsA = m.groupValues[11].trim()
+        val emojiTok = m.groupValues[18]
+        val gifTok = m.groupValues[20]
+        val shortKind = m.groupValues[22].lowercase()
+        val shortId = m.groupValues[23]
+        when {
+            zcTitle.isNotEmpty() || m.groupValues[3].isNotBlank() -> {
+                val img = cmSafeImageUrl(m.groupValues[3])
+                val lnk = cmSafeImageUrl(m.groupValues[4].ifBlank { img })
+                if (img.startsWith("http")) {
+                    out += CmSeg.ZenkaCard(
+                        title = zcTitle.ifBlank { "Anime Visual" },
+                        subtitle = m.groupValues[2].trim(),
+                        imageUrl = img,
+                        linkUrl = lnk
+                    )
                 }
             }
-            out += when {
-                CM_VIDEO.containsMatchIn(url) -> CmSeg.Media(url, true, m.groupValues[4])
-                gifTok.isNotEmpty() || CM_IMAGE.containsMatchIn(url) || CM_IMG_HOST.containsMatchIn(url) -> CmSeg.Media(url, false, m.groupValues[4])
-                else -> CmSeg.Link(url)
+            zvF1.isNotEmpty() -> {
+                // Support both 6-field [ZENKA_VIDEO|id|title|thumb|source|dur|url] and 4-field [ZENKA_VIDEO|title|source|thumb|url]
+                val f2 = m.groupValues[6].trim()
+                val f3 = m.groupValues[7].trim()
+                val f4 = m.groupValues[8].trim()
+                val f5 = m.groupValues[9].trim()
+                val f6 = m.groupValues[10].trim()
+                if (f5.isNotEmpty() || f6.isNotEmpty()) {
+                    out += CmSeg.ZenkaVideo(
+                        videoId = zvF1,
+                        title = f2.ifBlank { "Video" },
+                        thumbUrl = f3,
+                        source = f4.ifBlank { "YouTube" },
+                        duration = f5,
+                        url = f6
+                    )
+                } else {
+                    val ytId = Regex("""(?:v=|shorts/|youtu\.be/)([A-Za-z0-9_-]{6,})""").find(f4)?.groupValues?.getOrNull(1) ?: zvF1
+                    out += CmSeg.ZenkaVideo(
+                        videoId = ytId,
+                        title = zvF1.ifBlank { "Video" },
+                        thumbUrl = f3,
+                        source = f2.ifBlank { "YouTube" },
+                        duration = "",
+                        url = f4
+                    )
+                }
             }
-            if (tail.isNotEmpty()) out += CmSeg.Text(tail)
+            zvsA.isNotEmpty() -> {
+                out += CmSeg.ZenkaVs(
+                    nameA = zvsA,
+                    imgA = cmSafeImageUrl(m.groupValues[12]),
+                    nameB = m.groupValues[13].trim(),
+                    imgB = cmSafeImageUrl(m.groupValues[14]),
+                    winProbA = m.groupValues[15].trim().toIntOrNull()?.coerceIn(1, 99) ?: 50,
+                    winner = m.groupValues[16].trim(),
+                    summary = m.groupValues[17].trim()
+                )
+            }
+            emojiTok.isNotEmpty() -> {
+                out += CmSeg.Emoji(emojiTok, m.groupValues[19].ifBlank { "emoji" })
+            }
+            shortKind.isNotEmpty() && shortId.isNotEmpty() -> {
+                val url = if (shortKind == "noto") {
+                    "https://fonts.gstatic.com/s/e/notoemoji/latest/$shortId/512.webp"
+                } else {
+                    "https://cdn.7tv.app/emote/$shortId/2x.webp"
+                }
+                out += CmSeg.Emoji(url, shortId)
+            }
+            else -> {
+                var url = if (gifTok.isNotEmpty()) gifTok else m.groupValues[24]
+                var tail = ""
+                if (gifTok.isEmpty()) {
+                    val t = CM_TAIL.find(url)
+                    if (t != null) {
+                        tail = t.value
+                        url = url.dropLast(tail.length)
+                    }
+                }
+                out += when {
+                    CM_VIDEO.containsMatchIn(url) -> CmSeg.Media(url, true, m.groupValues[21])
+                    gifTok.isNotEmpty() || CM_IMAGE.containsMatchIn(url) || CM_IMG_HOST.containsMatchIn(url) -> CmSeg.Media(url, false, m.groupValues[21])
+                    else -> CmSeg.Link(url)
+                }
+                if (tail.isNotEmpty()) out += CmSeg.Text(tail)
+            }
         }
         last = m.range.last + 1
     }
@@ -453,6 +530,9 @@ private fun cmPreview(text: String): String =
             is CmSeg.Link -> "link"
             is CmSeg.Emoji -> ":${it.name}:"
             is CmSeg.Media -> if (it.video) "🎬 Video" else if (CM_GIFISH.containsMatchIn(it.url)) "GIF" else "📷 Photo"
+            is CmSeg.ZenkaCard -> "🖼️ ${it.title}"
+            is CmSeg.ZenkaVideo -> "🎬 ${it.title}"
+            is CmSeg.ZenkaVs -> "⚔️ ${it.nameA} vs ${it.nameB}"
         }
     }.replace("||", "").replace(Regex("\\s+"), " ").trim().take(120)
 
@@ -1049,6 +1129,7 @@ fun CommunityScreen(
 
     // Room pulse bottom sheet
     var showPulseSheet by remember { mutableStateOf(false) }
+    var fireworkTriggerCount by remember { mutableIntStateOf(0) }
 
     // Hall of Hunters ranking leaderboard sheet
     var showLeaderboardSheet by remember { mutableStateOf(false) }
@@ -1162,6 +1243,9 @@ fun CommunityScreen(
         if (!ok) {
             Toast.makeText(context, "Reconnecting to chat… try again in a second", Toast.LENGTH_SHORT).show()
             return
+        }
+        if (content.contains(Regex("""happy\s+new\s+year|happy\s+202[67]""", RegexOption.IGNORE_CASE))) {
+            fireworkTriggerCount++
         }
         inputText = ""
         taggedAnime = null
@@ -1539,10 +1623,13 @@ fun CommunityScreen(
                                             ?: vm.cachedProfiles[cleanHandle.lowercase()]
                                     }
 
-                                    val liveAvatar = if (isMe) {
-                                        userProfile.avatarUrl.takeIf { it.isNotBlank() } ?: ANILIST_TMDB_AVATARS[0]
-                                    } else {
-                                        senderProfile?.avatarUrl?.takeIf { it.isNotBlank() }
+                                    val isZenka = cleanHandle.equals("zenka", true) ||
+                                        authorName.equals("Zenka", true) ||
+                                        msg.userId == "zenka-ai"
+                                    val liveAvatar = when {
+                                        isZenka -> "https://zenkai.cfd/zenka-avatar.jpg"
+                                        isMe -> userProfile.avatarUrl.takeIf { it.isNotBlank() } ?: ANILIST_TMDB_AVATARS[0]
+                                        else -> senderProfile?.avatarUrl?.takeIf { it.isNotBlank() }
                                             ?: msg.avatarUrl?.takeIf { it.isNotBlank() && it != "null" }
                                             ?: ANILIST_TMDB_AVATARS[0]
                                     }
@@ -1901,7 +1988,7 @@ fun CommunityScreen(
                                                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                                     val hasInlineEmoji = segs.any { it is CmSeg.Emoji } &&
                                                         segs.none { it is CmSeg.Text && it.v.contains("||") }
-                                                    if (hasInlineEmoji && segs.none { it is CmSeg.Media || it is CmSeg.Link }) {
+                                                    if (hasInlineEmoji && segs.none { it is CmSeg.Media || it is CmSeg.Link || it is CmSeg.ZenkaCard || it is CmSeg.ZenkaVideo || it is CmSeg.ZenkaVs }) {
                                                         val inlineMap = mutableMapOf<String, androidx.compose.foundation.text.InlineTextContent>()
                                                         val annotated = androidx.compose.ui.text.buildAnnotatedString {
                                                             segs.forEachIndexed { idx, seg ->
@@ -1951,7 +2038,9 @@ fun CommunityScreen(
                                                                     msgId = "${msg.id}-$i",
                                                                     isMe = isMe,
                                                                     revealedSpoilers = revealedSpoilers,
-                                                                    textColor = msgTextColor
+                                                                    textColor = msgTextColor,
+                                                                    onMentionClick = { handle -> onOpenUserProfile?.invoke(handle) },
+                                                                    onNewYearClick = { fireworkTriggerCount++ }
                                                                 )
                                                                 is CmSeg.Media -> CmMediaBlock(seg)
                                                                 is CmSeg.Emoji -> {
@@ -1969,15 +2058,257 @@ fun CommunityScreen(
                                                                         contentScale = ContentScale.Fit
                                                                     )
                                                                 }
-                                                                is CmSeg.Link -> Text(
-                                                                    text = seg.url,
-                                                                    fontSize = 12.5.sp,
-                                                                    color = if (isMe) Color(0xFFFDE8EA) else Color(0xFFF87171),
-                                                                    textDecoration = TextDecoration.Underline,
-                                                                    modifier = Modifier.clickable {
-                                                                        cmOpenUrl(context, seg.url)
+                                                                is CmSeg.Link -> {
+                                                                    Text(
+                                                                        text = seg.url,
+                                                                        fontSize = 12.5.sp,
+                                                                        color = if (isMe) Color(0xFFFDE8EA) else Color(0xFFF87171),
+                                                                        textDecoration = TextDecoration.Underline,
+                                                                        modifier = Modifier.clickable {
+                                                                            cmOpenUrl(context, seg.url)
+                                                                        }
+                                                                    )
+                                                                    CommunitySocialMediaCard(url = seg.url)
+                                                                }
+                                                                is CmSeg.ZenkaCard -> {
+                                                                    var showFull by remember(seg.imageUrl) { mutableStateOf(false) }
+                                                                    var cardImgUrl by remember(seg.imageUrl) { mutableStateOf(cmSafeImageUrl(seg.imageUrl)) }
+                                                                    var cardFailed by remember(seg.imageUrl) { mutableStateOf(false) }
+                                                                    Box(
+                                                                        modifier = Modifier
+                                                                            .fillMaxWidth()
+                                                                            .clip(RoundedCornerShape(16.dp))
+                                                                            .background(Color(0xFF141418))
+                                                                            .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(16.dp))
+                                                                            .clickable(enabled = !cardFailed) { showFull = true }
+                                                                    ) {
+                                                                        Column {
+                                                                            Box(Modifier.fillMaxWidth().height(186.dp).background(Color(0xFF1C1C22))) {
+                                                                                if (!cardFailed) {
+                                                                                    AsyncImage(
+                                                                                        model = cardImgUrl,
+                                                                                        contentDescription = seg.title,
+                                                                                        contentScale = ContentScale.Crop,
+                                                                                        onError = {
+                                                                                            if (cardImgUrl.contains("i.pinimg.com/736x/", ignoreCase = true)) {
+                                                                                                cardImgUrl = cardImgUrl.replace("/736x/", "/564x/", ignoreCase = true)
+                                                                                            } else {
+                                                                                                cardFailed = true
+                                                                                            }
+                                                                                        },
+                                                                                        modifier = Modifier.fillMaxSize()
+                                                                                    )
+                                                                                } else {
+                                                                                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                                                                        Text("Image unavailable", color = Color.White.copy(alpha = 0.5f), fontSize = 11.5.sp)
+                                                                                    }
+                                                                                }
+                                                                                Box(
+                                                                                    Modifier
+                                                                                        .fillMaxWidth()
+                                                                                        .height(54.dp)
+                                                                                        .align(Alignment.BottomCenter)
+                                                                                        .background(
+                                                                                            androidx.compose.ui.graphics.Brush.verticalGradient(
+                                                                                                listOf(Color.Transparent, Color.Black.copy(alpha = 0.72f))
+                                                                                            )
+                                                                                        )
+                                                                                )
+                                                                                if (seg.subtitle.isNotBlank()) {
+                                                                                    Text(
+                                                                                        text = seg.subtitle,
+                                                                                        color = Color.White.copy(alpha = 0.9f),
+                                                                                        fontSize = 10.sp,
+                                                                                        fontWeight = FontWeight.SemiBold,
+                                                                                        modifier = Modifier
+                                                                                            .align(Alignment.TopStart)
+                                                                                            .padding(9.dp)
+                                                                                            .clip(RoundedCornerShape(8.dp))
+                                                                                            .background(Color.Black.copy(alpha = 0.55f))
+                                                                                            .padding(horizontal = 8.dp, vertical = 3.dp)
+                                                                                    )
+                                                                                }
+                                                                            }
+                                                                            Row(
+                                                                                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 9.dp),
+                                                                                verticalAlignment = Alignment.CenterVertically,
+                                                                                horizontalArrangement = Arrangement.SpaceBetween
+                                                                            ) {
+                                                                                Text(
+                                                                                    text = seg.title,
+                                                                                    color = Color.White,
+                                                                                    fontSize = 12.5.sp,
+                                                                                    fontWeight = FontWeight.SemiBold,
+                                                                                    maxLines = 1,
+                                                                                    overflow = TextOverflow.Ellipsis,
+                                                                                    modifier = Modifier.weight(1f)
+                                                                                )
+                                                                                Text(
+                                                                                    text = "View",
+                                                                                    color = Color.White.copy(alpha = 0.65f),
+                                                                                    fontSize = 11.sp,
+                                                                                    fontWeight = FontWeight.Medium,
+                                                                                    modifier = Modifier.padding(start = 8.dp)
+                                                                                )
+                                                                            }
+                                                                        }
                                                                     }
-                                                                )
+                                                                    if (showFull) {
+                                                                        androidx.compose.ui.window.Dialog(
+                                                                            onDismissRequest = { showFull = false },
+                                                                            properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)
+                                                                        ) {
+                                                                            Box(Modifier.fillMaxSize().background(Color.Black)) {
+                                                                                AsyncImage(
+                                                                                    model = cardImgUrl,
+                                                                                    contentDescription = seg.title,
+                                                                                    contentScale = ContentScale.Fit,
+                                                                                    modifier = Modifier.fillMaxSize()
+                                                                                )
+                                                                                IconButton(
+                                                                                    onClick = { showFull = false },
+                                                                                    modifier = Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(12.dp)
+                                                                                ) {
+                                                                                    Icon(Icons.Default.Close, contentDescription = "Close", tint = Color.White)
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                                is CmSeg.ZenkaVideo -> {
+                                                                    var playVid by remember(seg.videoId) { mutableStateOf(false) }
+                                                                    val isIg = seg.videoId.startsWith("ig_")
+                                                                    val previewObj = remember(seg) {
+                                                                        com.nyyrox.aniverse.data.ai.ZenkaiWebExtractors.SocialLinkPreview(
+                                                                            platform = if (isIg) "Instagram" else seg.source,
+                                                                            url = seg.url,
+                                                                            title = seg.title,
+                                                                            imageUrl = seg.thumbUrl.takeIf { it.startsWith("http") },
+                                                                            videoId = if (isIg) null else seg.videoId
+                                                                        )
+                                                                    }
+                                                                    Box(
+                                                                        modifier = Modifier
+                                                                            .fillMaxWidth()
+                                                                            .height(160.dp)
+                                                                            .clip(RoundedCornerShape(14.dp))
+                                                                            .background(Color.Black.copy(alpha = 0.5f))
+                                                                            .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(14.dp))
+                                                                            .clickable {
+                                                                                playVid = true
+                                                                            }
+                                                                    ) {
+                                                                        if (seg.thumbUrl.startsWith("http")) {
+                                                                            AsyncImage(
+                                                                                model = seg.thumbUrl,
+                                                                                contentDescription = seg.title,
+                                                                                contentScale = ContentScale.Crop,
+                                                                                modifier = Modifier.fillMaxSize()
+                                                                            )
+                                                                        }
+                                                                        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.35f)))
+                                                                        Box(
+                                                                            modifier = Modifier
+                                                                                .align(Alignment.Center)
+                                                                                .size(42.dp)
+                                                                                .clip(CircleShape)
+                                                                                .background(Color.Black.copy(alpha = 0.7f)),
+                                                                            contentAlignment = Alignment.Center
+                                                                        ) {
+                                                                            Icon(Icons.Default.PlayArrow, contentDescription = "Play", tint = Color.White, modifier = Modifier.size(22.dp))
+                                                                        }
+                                                                        if (seg.duration.isNotBlank()) {
+                                                                            Text(
+                                                                                text = seg.duration,
+                                                                                color = Color.White,
+                                                                                fontSize = 10.sp,
+                                                                                fontWeight = FontWeight.Bold,
+                                                                                modifier = Modifier
+                                                                                    .align(Alignment.TopEnd)
+                                                                                    .padding(8.dp)
+                                                                                    .clip(RoundedCornerShape(6.dp))
+                                                                                    .background(Color.Black.copy(alpha = 0.65f))
+                                                                                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                                                                            )
+                                                                        }
+                                                                        Text(
+                                                                            text = "${seg.source} · ${seg.title}",
+                                                                            color = Color.White,
+                                                                            fontSize = 11.5.sp,
+                                                                            fontWeight = FontWeight.SemiBold,
+                                                                            maxLines = 2,
+                                                                            overflow = TextOverflow.Ellipsis,
+                                                                            modifier = Modifier.align(Alignment.BottomStart).padding(10.dp)
+                                                                        )
+                                                                    }
+                                                                    if (playVid) {
+                                                                        CommunitySocialVideoDialog(preview = previewObj, onDismiss = { playVid = false })
+                                                                    }
+                                                                }
+                                                                is CmSeg.ZenkaVs -> {
+                                                                    Column(
+                                                                        modifier = Modifier
+                                                                            .fillMaxWidth()
+                                                                            .clip(RoundedCornerShape(16.dp))
+                                                                            .background(Color(0xFF141418))
+                                                                            .border(1.dp, CM_CRIMSON.copy(alpha = 0.42f), RoundedCornerShape(16.dp))
+                                                                            .padding(12.dp),
+                                                                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                                                                    ) {
+                                                                        Row(
+                                                                            Modifier.fillMaxWidth(),
+                                                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                                                            verticalAlignment = Alignment.CenterVertically
+                                                                        ) {
+                                                                            Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                                                if (seg.imgA.startsWith("http")) {
+                                                                                    AsyncImage(
+                                                                                        model = seg.imgA,
+                                                                                        contentDescription = seg.nameA,
+                                                                                        contentScale = ContentScale.Crop,
+                                                                                        modifier = Modifier.size(34.dp).clip(CircleShape).border(1.dp, CM_CRIMSON.copy(alpha = 0.7f), CircleShape)
+                                                                                    )
+                                                                                }
+                                                                                Text(seg.nameA, color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                                            }
+                                                                            Text(
+                                                                                "VS",
+                                                                                color = CM_CRIMSON_EDGE,
+                                                                                fontSize = 10.5.sp,
+                                                                                fontWeight = FontWeight.ExtraBold,
+                                                                                modifier = Modifier
+                                                                                    .padding(horizontal = 6.dp)
+                                                                                    .clip(RoundedCornerShape(6.dp))
+                                                                                    .background(CM_CRIMSON.copy(alpha = 0.16f))
+                                                                                    .padding(horizontal = 7.dp, vertical = 2.dp)
+                                                                            )
+                                                                            Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
+                                                                                Text(seg.nameB, color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.Bold, textAlign = androidx.compose.ui.text.style.TextAlign.End, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                                                                                if (seg.imgB.startsWith("http")) {
+                                                                                    AsyncImage(
+                                                                                        model = seg.imgB,
+                                                                                        contentDescription = seg.nameB,
+                                                                                        contentScale = ContentScale.Crop,
+                                                                                        modifier = Modifier.size(34.dp).clip(CircleShape).border(1.dp, Color(0xFF38BDF8).copy(alpha = 0.7f), CircleShape)
+                                                                                    )
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                        Row(Modifier.fillMaxWidth().height(7.dp).clip(RoundedCornerShape(4.dp))) {
+                                                                            Box(Modifier.weight(seg.winProbA.toFloat()).fillMaxHeight().background(CM_CRIMSON))
+                                                                            Box(Modifier.weight((100 - seg.winProbA).coerceAtLeast(1).toFloat()).fillMaxHeight().background(Color(0xFF38BDF8)))
+                                                                        }
+                                                                        Text(
+                                                                            "Edge: ${seg.winner} (${maxOf(seg.winProbA, 100 - seg.winProbA)}%)",
+                                                                            color = Color(0xFFFCA5A5),
+                                                                            fontSize = 11.5.sp,
+                                                                            fontWeight = FontWeight.SemiBold
+                                                                        )
+                                                                        if (seg.summary.isNotBlank()) {
+                                                                            Text(seg.summary, color = Color.White.copy(alpha = 0.82f), fontSize = 12.sp, lineHeight = 17.sp)
+                                                                        }
+                                                                    }
+                                                                }
                                                             }
                                                         }
                                                     }
@@ -2445,6 +2776,7 @@ fun CommunityScreen(
                 }
             }
         }
+        com.nyyrox.aniverse.ui.components.NewYearFireworkOverlay(triggerCount = fireworkTriggerCount)
     }
 
     // ------------------------------------------------------------- Long-press message menu
@@ -2857,7 +3189,9 @@ private fun CommunityMessageRichText(
     msgId: String,
     isMe: Boolean,
     revealedSpoilers: MutableMap<String, Boolean>,
-    textColor: Color
+    textColor: Color,
+    onMentionClick: ((String) -> Unit)? = null,
+    onNewYearClick: (() -> Unit)? = null
 ) {
     // Regex matches ||spoiler content||
     val parts = remember(content) {
@@ -2923,11 +3257,313 @@ private fun CommunityMessageRichText(
                     }
                 }
             } else {
-                Text(
+                CmMarkdownBlock(
                     text = text,
-                    fontSize = 13.sp,
-                    color = textColor,
-                    lineHeight = 18.sp
+                    textColor = textColor,
+                    mentionColor = CM_CRIMSON_EDGE,
+                    onMentionClick = onMentionClick,
+                    onNewYearClick = onNewYearClick
+                )
+            }
+        }
+    }
+}
+
+private fun cmFormatInline(
+    raw: String,
+    textColor: Color,
+    mentionColor: Color,
+    onMentionClick: ((String) -> Unit)?,
+    onNewYearClick: (() -> Unit)? = null
+): androidx.compose.ui.text.AnnotatedString {
+    val tokenRegex = Regex("""(\*\*[^*]+\*\*|\*[^*\n]+\*|`[^`\n]+`|@[A-Za-z0-9_]{2,32}|happy\s+new\s+year|happy\s+202[67])""", RegexOption.IGNORE_CASE)
+    return androidx.compose.ui.text.buildAnnotatedString {
+        var cur = 0
+        for (m in tokenRegex.findAll(raw)) {
+            if (m.range.first > cur) append(raw.substring(cur, m.range.first))
+            val tok = m.value
+            when {
+                tok.startsWith("**") && tok.endsWith("**") && tok.length > 4 -> {
+                    pushStyle(androidx.compose.ui.text.SpanStyle(fontWeight = FontWeight.Bold, color = textColor))
+                    append(tok.substring(2, tok.length - 2))
+                    pop()
+                }
+                tok.startsWith("*") && tok.endsWith("*") && tok.length > 2 -> {
+                    pushStyle(androidx.compose.ui.text.SpanStyle(fontStyle = androidx.compose.ui.text.font.FontStyle.Italic, color = textColor))
+                    append(tok.substring(1, tok.length - 1))
+                    pop()
+                }
+                tok.startsWith("`") && tok.endsWith("`") && tok.length > 2 -> {
+                    pushStyle(androidx.compose.ui.text.SpanStyle(fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace, background = Color.White.copy(alpha = 0.08f), color = textColor))
+                    append(tok.substring(1, tok.length - 1))
+                    pop()
+                }
+                tok.startsWith("@") -> {
+                    val handle = tok.drop(1)
+                    val link = androidx.compose.ui.text.LinkAnnotation.Clickable(
+                        tag = "mention_$handle",
+                        linkInteractionListener = { onMentionClick?.invoke(handle) }
+                    )
+                    pushLink(link)
+                    pushStyle(androidx.compose.ui.text.SpanStyle(color = mentionColor, fontWeight = FontWeight.Bold))
+                    append(tok)
+                    pop()
+                    pop()
+                }
+                tok.lowercase().startsWith("happy ") -> {
+                    val link = androidx.compose.ui.text.LinkAnnotation.Clickable(
+                        tag = "newyear_${m.range.first}",
+                        linkInteractionListener = { onNewYearClick?.invoke() }
+                    )
+                    pushLink(link)
+                    pushStyle(
+                        androidx.compose.ui.text.SpanStyle(
+                            color = Color(0xFFFFD27A),
+                            fontWeight = FontWeight.ExtraBold,
+                            textDecoration = androidx.compose.ui.text.style.TextDecoration.Underline
+                        )
+                    )
+                    append(tok)
+                    pop()
+                    pop()
+                }
+                else -> append(tok)
+            }
+            cur = m.range.last + 1
+        }
+        if (cur < raw.length) append(raw.substring(cur))
+    }
+}
+
+@Composable
+private fun CmMarkdownBlock(
+    text: String,
+    textColor: Color,
+    mentionColor: Color,
+    onMentionClick: ((String) -> Unit)? = null,
+    onNewYearClick: (() -> Unit)? = null
+) {
+    val lines = remember(text) { text.lines() }
+    val numbered = remember { Regex("""^(\d+)[.)]\s+(.*)""") }
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        var i = 0
+        while (i < lines.size) {
+            val line = lines[i].trim()
+            val num = numbered.find(line)
+            when {
+                line.isEmpty() -> Unit
+                line.startsWith("```") -> {
+                    val lang = line.removePrefix("```").trim()
+                    val codeLines = mutableListOf<String>()
+                    i++
+                    while (i < lines.size && !lines[i].trim().startsWith("```")) {
+                        codeLines += lines[i]
+                        i++
+                    }
+                    CmCodeSnippetCard(
+                        lang = lang,
+                        code = codeLines.joinToString("\n").trimEnd()
+                    )
+                }
+                line.startsWith("|") -> {
+                    val rows = mutableListOf<List<String>>()
+                    while (i < lines.size && lines[i].trim().startsWith("|")) {
+                        val cells = lines[i].trim().trim('|').split("|").map { it.trim() }
+                        if (!cells.all { c -> c.all { it == '-' || it == ':' || it == ' ' } }) rows += cells
+                        i++
+                    }
+                    i--
+                    val cols = rows.maxOfOrNull { it.size } ?: 0
+                    if (cols > 0) {
+                        Column(
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 2.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(10.dp))
+                        ) {
+                            rows.forEachIndexed { r, row ->
+                                Row(
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .background(if (r == 0) Color.White.copy(alpha = 0.1f) else if (r % 2 == 0) Color.White.copy(alpha = 0.04f) else Color.Transparent)
+                                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    for (c in 0 until cols) {
+                                        Text(
+                                            text = cmFormatInline(row.getOrElse(c) { "" }, textColor, mentionColor, onMentionClick, onNewYearClick),
+                                            color = textColor,
+                                            fontSize = 11.5.sp,
+                                            lineHeight = 15.sp,
+                                            fontWeight = if (r == 0) FontWeight.Bold else FontWeight.Normal,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                line.startsWith("#") -> {
+                    Text(
+                        text = cmFormatInline(line.trimStart('#').trim(), textColor, mentionColor, onMentionClick, onNewYearClick),
+                        color = textColor,
+                        fontSize = 14.5.sp,
+                        lineHeight = 20.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(top = 4.dp)
+                    )
+                }
+                line == "---" -> Box(Modifier.fillMaxWidth().height(1.dp).background(Color.White.copy(alpha = 0.12f)))
+                line.startsWith("- ") || line.startsWith("* ") || line.startsWith("• ") -> {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("•", color = mentionColor, fontSize = 13.sp, lineHeight = 18.sp, fontWeight = FontWeight.Bold)
+                        Text(
+                            text = cmFormatInline(line.drop(2), textColor, mentionColor, onMentionClick, onNewYearClick),
+                            color = textColor,
+                            fontSize = 13.sp,
+                            lineHeight = 18.sp,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+                num != null -> {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("${num.groupValues[1]}.", color = mentionColor, fontSize = 13.sp, lineHeight = 18.sp, fontWeight = FontWeight.Bold)
+                        Text(
+                            text = cmFormatInline(num.groupValues[2], textColor, mentionColor, onMentionClick, onNewYearClick),
+                            color = textColor,
+                            fontSize = 13.sp,
+                            lineHeight = 18.sp,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+                else -> {
+                    Text(
+                        text = cmFormatInline(line, textColor, mentionColor, onMentionClick, onNewYearClick),
+                        fontSize = 13.sp,
+                        color = textColor,
+                        lineHeight = 18.sp
+                    )
+                }
+            }
+            i++
+        }
+    }
+}
+
+/* ------------------------------------------------------------------ Code Snippet + HTML Live Preview */
+
+@Composable
+private fun CmCodeSnippetCard(lang: String, code: String) {
+    val context = LocalContext.current
+    var showHtmlPreview by remember(code) { mutableStateOf(false) }
+    val cleanLang = lang.trim()
+    val isHtml = remember(cleanLang, code) {
+        cleanLang.equals("html", ignoreCase = true) ||
+            cleanLang.equals("htm", ignoreCase = true) ||
+            Regex("""<!doctype\s+html|<html[\s>]|<body[\s>]|<script[\s>]|<style[\s>]""", RegexOption.IGNORE_CASE).containsMatchIn(code)
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 3.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(Color(0xFF0B0B0F))
+            .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(12.dp))
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(Color.White.copy(alpha = 0.05f))
+                .padding(horizontal = 10.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                text = cleanLang.ifBlank { "CODE" }.uppercase(),
+                color = Color.White.copy(alpha = 0.65f),
+                fontSize = 10.5.sp,
+                fontWeight = FontWeight.Bold,
+                fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (isHtml) {
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(Color(0xFF10B981).copy(alpha = 0.22f))
+                            .clickable { showHtmlPreview = true }
+                            .padding(horizontal = 8.dp, vertical = 3.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(3.dp)
+                    ) {
+                        Icon(Icons.Default.PlayArrow, contentDescription = "Play HTML", tint = Color(0xFF6EE7B7), modifier = Modifier.size(13.dp))
+                        Text("Play", color = Color(0xFF6EE7B7), fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(Color.White.copy(alpha = 0.1f))
+                        .clickable {
+                            val cm = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+                            cm?.setPrimaryClip(android.content.ClipData.newPlainText("code", code))
+                            android.widget.Toast.makeText(context, "Code copied", android.widget.Toast.LENGTH_SHORT).show()
+                        }
+                        .padding(horizontal = 8.dp, vertical = 3.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Icon(Icons.Default.ContentCopy, contentDescription = "Copy", tint = Color.White.copy(alpha = 0.8f), modifier = Modifier.size(12.dp))
+                    Text("Copy", color = Color.White.copy(alpha = 0.85f), fontSize = 11.sp, fontWeight = FontWeight.Medium)
+                }
+            }
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 10.dp, vertical = 8.dp)
+        ) {
+            Text(
+                text = code,
+                color = Color(0xFFE4E4E7),
+                fontSize = 11.5.sp,
+                lineHeight = 16.5.sp,
+                fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace
+            )
+        }
+    }
+
+    if (showHtmlPreview) {
+        androidx.compose.ui.window.Dialog(
+            onDismissRequest = { showHtmlPreview = false },
+            properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            Column(Modifier.fillMaxSize().background(Color(0xFF0B0B0F)).statusBarsPadding().navigationBarsPadding()) {
+                Row(
+                    Modifier.fillMaxWidth().background(Color(0xFF141418)).padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text("HTML Live Preview", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                    IconButton(onClick = { showHtmlPreview = false }, modifier = Modifier.size(32.dp)) {
+                        Icon(Icons.Default.Close, contentDescription = "Close", tint = Color.White)
+                    }
+                }
+                androidx.compose.ui.viewinterop.AndroidView(
+                    factory = { ctx ->
+                        android.webkit.WebView(ctx).apply {
+                            settings.javaScriptEnabled = true
+                            settings.domStorageEnabled = true
+                            loadDataWithBaseURL("https://zenkai.cfd/", code, "text/html", "UTF-8", null)
+                        }
+                    },
+                    modifier = Modifier.fillMaxSize().weight(1f)
                 )
             }
         }
@@ -3231,7 +3867,7 @@ private fun RoomPulseContent(
                     .clickable {
                         try {
                             context.startActivity(
-                                Intent(Intent.ACTION_VIEW, Uri.parse("https://discord.gg/kHxHzZtH7"))
+                                Intent(Intent.ACTION_VIEW, Uri.parse("https://discord.gg/VXPfuDn3Qk"))
                                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                             )
                         } catch (_: Exception) {}
@@ -3497,6 +4133,349 @@ private fun TagShowSheetContent(
                     fontSize = 12.sp,
                     color = textMuted
                 )
+            }
+        }
+    }
+}
+
+@Composable
+internal fun CommunitySocialMediaCard(url: String) {
+    val ctx = LocalContext.current
+    var preview by remember(url) { mutableStateOf<com.nyyrox.aniverse.data.ai.ZenkaiWebExtractors.SocialLinkPreview?>(null) }
+    var loading by remember(url) { mutableStateOf(true) }
+    var showVideoPlayer by remember { mutableStateOf(false) }
+    var showFullImage by remember { mutableStateOf(false) }
+
+    LaunchedEffect(url) {
+        loading = true
+        preview = com.nyyrox.aniverse.data.ai.ZenkaiWebExtractors.extractSocialLinkPreview(ctx, url)
+        loading = false
+    }
+
+    if (loading) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 6.dp)
+                .height(64.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(Color.White.copy(alpha = 0.05f)),
+            contentAlignment = Alignment.CenterStart
+        ) {
+            Text(
+                text = "Extracting media preview...",
+                color = Color(0xFF9A9AA0),
+                fontSize = 11.5.sp,
+                modifier = Modifier.padding(horizontal = 12.dp)
+            )
+        }
+        return
+    }
+
+    val p = preview ?: return
+    val isVideo = p.videoId != null || p.directVideoUrl != null
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 6.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .background(Color(0xFF14151B))
+            .border(1.dp, Color.White.copy(alpha = 0.1f), RoundedCornerShape(16.dp))
+            .clickable {
+                if (isVideo) showVideoPlayer = true
+                else if (p.imageUrl != null) showFullImage = true
+            }
+    ) {
+        if (!p.imageUrl.isNullOrBlank()) {
+            Box(Modifier.fillMaxWidth().height(200.dp)) {
+                AsyncImage(
+                    model = p.imageUrl,
+                    contentDescription = p.title,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.verticalGradient(
+                                0f to Color.Black.copy(alpha = 0.25f),
+                                0.55f to Color.Transparent,
+                                1f to Color.Black.copy(alpha = 0.78f)
+                            )
+                        )
+                )
+                Text(
+                    text = p.platform.uppercase(),
+                    color = Color.White,
+                    fontSize = 9.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(10.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(Color.Black.copy(alpha = 0.65f))
+                        .padding(horizontal = 7.dp, vertical = 3.dp)
+                )
+                if (isVideo) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.Center)
+                            .size(46.dp)
+                            .clip(CircleShape)
+                            .background(Color.Black.copy(alpha = 0.65f))
+                            .border(1.dp, Color.White.copy(alpha = 0.3f), CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(Icons.Default.PlayArrow, contentDescription = "Play", tint = Color.White, modifier = Modifier.size(26.dp))
+                    }
+                }
+                val showTitle = p.title.isNotBlank() &&
+                    !p.title.equals("Pinterest Pin", ignoreCase = true) &&
+                    !p.title.equals("Instagram Post", ignoreCase = true)
+                if (showTitle) {
+                    Text(
+                        text = p.title,
+                        color = Color.White,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .padding(horizontal = 12.dp, vertical = 10.dp)
+                    )
+                }
+            }
+        } else {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Icon(Icons.Default.PlayArrow, contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(p.title, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(p.platform, color = Color(0xFF9A9AA0), fontSize = 11.sp)
+                }
+            }
+        }
+    }
+
+    if (showFullImage && !p.imageUrl.isNullOrBlank()) {
+        androidx.compose.ui.window.Dialog(
+            onDismissRequest = { showFullImage = false },
+            properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            Box(Modifier.fillMaxSize().background(Color.Black).clickable { showFullImage = false }) {
+                AsyncImage(
+                    model = p.imageUrl,
+                    contentDescription = p.title,
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier.fillMaxSize()
+                )
+                Box(
+                    Modifier
+                        .align(Alignment.TopEnd)
+                        .statusBarsPadding()
+                        .padding(12.dp)
+                        .size(44.dp)
+                        .clip(CircleShape)
+                        .background(Color.White.copy(alpha = 0.14f))
+                        .clickable { showFullImage = false },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(Icons.Default.Close, contentDescription = "Close", tint = Color.White, modifier = Modifier.size(22.dp))
+                }
+            }
+        }
+    }
+
+    if (showVideoPlayer) {
+        CommunitySocialVideoDialog(preview = p, onDismiss = { showVideoPlayer = false })
+    }
+}
+
+@Composable
+private fun CommunitySocialVideoDialog(
+    preview: com.nyyrox.aniverse.data.ai.ZenkaiWebExtractors.SocialLinkPreview,
+    onDismiss: () -> Unit
+) {
+    val ctx = LocalContext.current
+    var ytExt by remember(preview.videoId) { mutableStateOf<com.nyyrox.aniverse.data.extractor.ExtractedTrailerStream?>(null) }
+    var igDirect by remember(preview.url) { mutableStateOf(preview.directVideoUrl) }
+    var retryCount by remember(preview.videoId) { mutableIntStateOf(0) }
+    var useWebFallback by remember(preview.videoId) { mutableStateOf(false) }
+    var loading by remember(preview.url) { mutableStateOf(preview.directVideoUrl == null) }
+
+    LaunchedEffect(preview.url, retryCount) {
+        if (preview.directVideoUrl == null && preview.videoId != null) {
+            loading = true
+            if (retryCount > 0) com.nyyrox.aniverse.data.extractor.YouTubeTrailerExtractor.invalidate(preview.videoId)
+            ytExt = com.nyyrox.aniverse.data.extractor.YouTubeTrailerExtractor.extract(preview.videoId)
+            if (ytExt == null) useWebFallback = true
+            loading = false
+        } else if (igDirect == null && preview.platform.equals("Instagram", ignoreCase = true)) {
+            loading = true
+            val resolved = runCatching {
+                com.nyyrox.aniverse.data.ai.ZenkaiWebExtractors.extractSocialLinkPreview(ctx, preview.url)
+            }.getOrNull()
+            igDirect = resolved?.directVideoUrl
+            if (igDirect.isNullOrBlank()) useWebFallback = true
+            loading = false
+        }
+    }
+
+    androidx.compose.ui.window.Dialog(
+        onDismissRequest = onDismiss,
+        properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Box(Modifier.fillMaxSize().background(Color.Black)) {
+            val direct = igDirect
+            val ext = ytExt
+            if (useWebFallback && (preview.videoId != null || preview.platform.equals("Instagram", ignoreCase = true))) {
+                val isIg = preview.platform.equals("Instagram", ignoreCase = true)
+                val embedUrl = if (isIg) {
+                    "${preview.url.trimEnd('/')}/embed/captioned/"
+                } else {
+                    "https://www.youtube.com/embed/${preview.videoId}?autoplay=1&playsinline=1&rel=0"
+                }
+                androidx.compose.ui.viewinterop.AndroidView(
+                    factory = { c ->
+                        android.webkit.WebView(c).apply {
+                            settings.javaScriptEnabled = true
+                            settings.domStorageEnabled = true
+                            settings.mediaPlaybackRequiresUserGesture = false
+                            settings.userAgentString = "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
+                            webChromeClient = android.webkit.WebChromeClient()
+                            webViewClient = android.webkit.WebViewClient()
+                            loadUrl(embedUrl)
+                        }
+                    },
+                    onRelease = { it.destroy() },
+                    modifier = if (isIg) {
+                        Modifier.align(Alignment.Center).fillMaxWidth().aspectRatio(9f / 16f)
+                    } else {
+                        Modifier.fillMaxSize()
+                    }
+                )
+            } else if (loading) {
+                CircularProgressIndicator(color = CM_CRIMSON, modifier = Modifier.align(Alignment.Center))
+            } else if (!direct.isNullOrBlank() || ext != null) {
+                val player = remember(direct, ext) {
+                    if (!direct.isNullOrBlank()) {
+                        androidx.media3.exoplayer.ExoPlayer.Builder(ctx).build().apply {
+                            setMediaItem(androidx.media3.common.MediaItem.fromUri(direct))
+                            prepare()
+                            playWhenReady = true
+                        }
+                    } else {
+                        val e = ext!!
+                        val chosen = com.nyyrox.aniverse.data.extractor.YouTubeTrailerExtractor.pickVariantForNetwork(
+                            e.variants,
+                            com.nyyrox.aniverse.data.extractor.YouTubeTrailerExtractor.detectHeroNetworkTier(ctx),
+                            com.nyyrox.aniverse.data.extractor.YouTubeTrailerExtractor.detectSafeAutoMaxHeight(ctx)
+                        )
+                        val playUrl = e.hlsUrl ?: e.progressiveFallback?.streamUrl ?: chosen?.streamUrl ?: e.streamUrl
+                        val ua = if (playUrl == e.progressiveFallback?.streamUrl) e.progressiveFallback?.userAgent ?: e.userAgent else chosen?.userAgent ?: e.userAgent
+                        val isHls = (playUrl == e.hlsUrl) || playUrl.contains(".m3u8")
+                        val rawFactory = androidx.media3.datasource.DefaultHttpDataSource.Factory()
+                            .setUserAgent(ua)
+                            .setConnectTimeoutMs(15_000)
+                            .setReadTimeoutMs(20_000)
+                            .setAllowCrossProtocolRedirects(true)
+                        val vFac: androidx.media3.datasource.DataSource.Factory =
+                            if (!isHls && playUrl.contains("googlevideo.com")) com.nyyrox.aniverse.data.extractor.YouTubeChunkedDataSourceFactory(rawFactory)
+                            else rawFactory
+                        val ms: androidx.media3.exoplayer.source.MediaSource = if (isHls) {
+                            androidx.media3.exoplayer.hls.HlsMediaSource.Factory(vFac)
+                                .createMediaSource(androidx.media3.common.MediaItem.fromUri(playUrl))
+                        } else {
+                            val vs = androidx.media3.exoplayer.source.ProgressiveMediaSource.Factory(vFac)
+                                .createMediaSource(androidx.media3.common.MediaItem.fromUri(playUrl))
+                            val isMuxedProg = playUrl == e.progressiveFallback?.streamUrl
+                            val aUrl = if (isMuxedProg) null else chosen?.audioUrl ?: e.audioUrl
+                            val isAdap = !isMuxedProg && (chosen?.isAdaptiveVideoOnly == true || (chosen == null && e.isAdaptiveVideoOnly))
+                            if (isAdap && !aUrl.isNullOrBlank()) {
+                                val aRaw = androidx.media3.datasource.DefaultHttpDataSource.Factory()
+                                    .setUserAgent(chosen?.audioUserAgent ?: e.audioUserAgent ?: ua)
+                                    .setConnectTimeoutMs(15_000)
+                                    .setReadTimeoutMs(20_000)
+                                    .setAllowCrossProtocolRedirects(true)
+                                val aFac = if (aUrl.contains("googlevideo.com")) {
+                                    com.nyyrox.aniverse.data.extractor.YouTubeChunkedDataSourceFactory(
+                                        aRaw,
+                                        com.nyyrox.aniverse.data.extractor.YouTubeChunkedDataSourceFactory.AUDIO_CHUNK_SIZE_BYTES
+                                    )
+                                } else aRaw
+                                val aSrc = androidx.media3.exoplayer.source.ProgressiveMediaSource.Factory(aFac)
+                                    .createMediaSource(androidx.media3.common.MediaItem.fromUri(aUrl))
+                                androidx.media3.exoplayer.source.MergingMediaSource(true, false, vs, aSrc)
+                            } else vs
+                        }
+                        val lc = androidx.media3.exoplayer.DefaultLoadControl.Builder()
+                            .setBufferDurationsMs(15_000, 120_000, 1_500, 3_000)
+                            .build()
+                        androidx.media3.exoplayer.ExoPlayer.Builder(ctx).setLoadControl(lc).build().apply {
+                            addListener(object : androidx.media3.common.Player.Listener {
+                                override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+                                    if (retryCount == 0 && preview.videoId != null) retryCount++
+                                    else if (preview.videoId != null) useWebFallback = true
+                                }
+                            })
+                            setMediaSource(ms)
+                            prepare()
+                            playWhenReady = true
+                        }
+                    }
+                }
+                DisposableEffect(player) { onDispose { player.release() } }
+                androidx.compose.runtime.key(player) {
+                    androidx.compose.ui.viewinterop.AndroidView(
+                        factory = { c ->
+                            (android.view.LayoutInflater.from(c).inflate(com.nyyrox.aniverse.R.layout.view_texture_player, null) as androidx.media3.ui.PlayerView).apply {
+                                keepScreenOn = true
+                                this.player = player
+                                useController = true
+                            }
+                        },
+                        update = { pv -> if (pv.player !== player) pv.player = player },
+                        onRelease = { pv -> pv.player = null },
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+            } else {
+                Text("Could not extract playable video", color = Color.White, modifier = Modifier.align(Alignment.Center))
+            }
+            if (preview.videoId != null) {
+                Text(
+                    text = if (useWebFallback) "Native Player" else "Web Player",
+                    color = Color.White,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .statusBarsPadding()
+                        .padding(14.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(Color.Black.copy(alpha = 0.6f))
+                        .clickable { useWebFallback = !useWebFallback }
+                        .padding(horizontal = 12.dp, vertical = 7.dp)
+                )
+            }
+            Box(
+                Modifier
+                    .align(Alignment.TopEnd)
+                    .statusBarsPadding()
+                    .padding(12.dp)
+                    .size(44.dp)
+                    .clip(CircleShape)
+                    .background(Color.Black.copy(alpha = 0.6f))
+                    .clickable(onClick = onDismiss),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(Icons.Default.Close, contentDescription = "Close", tint = Color.White, modifier = Modifier.size(22.dp))
             }
         }
     }

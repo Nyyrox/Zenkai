@@ -21,7 +21,8 @@ data class ServerAvailability(
 
 object ZenkaiBackendResolver {
     private const val TAG = "ZenkaiBackendResolver"
-    private const val BASE_URL = "https://zenkaii.pages.dev"
+    private val BASE_URLS = listOf("https://zenkai.cfd", "https://zenkaii.pages.dev")
+    private const val BASE_URL = "https://zenkai.cfd"
     private const val BARRIER_TOKEN = "zenkai-barrier-apk-2026-v1"
     private const val CLIENT_SIGNATURE = "Zenkai-Android-v1"
     private const val USER_AGENT = "Zenkai/1.0.0 (Android)"
@@ -103,6 +104,7 @@ object ZenkaiBackendResolver {
     ): DirectStreamResult? = withContext(Dispatchers.IO) {
         val audio = if (isDub) "dub" else "sub"
         val serverNorm = when {
+            server.contains("flixcloud", ignoreCase = true) && server.contains("2") -> "flixcloud-2"
             server.contains("flixcloud", ignoreCase = true) || server.startsWith("hd-1", ignoreCase = true) -> "flixcloud"
             server.contains("vidstream", ignoreCase = true) || server.startsWith("hd-3", ignoreCase = true) -> "vidstream"
             server.contains("megaplay", ignoreCase = true) || server.startsWith("hd-2", ignoreCase = true) -> "megaplay"
@@ -114,47 +116,60 @@ object ZenkaiBackendResolver {
         streamCache[cacheKey]?.let { return@withContext it }
 
         val titleParam = if (animeTitle.isNotBlank()) "&title=${enc(animeTitle)}" else ""
-        val url = "$BASE_URL/api/stream?id=$anilistId&ep=$episode&server=$serverNorm&audio=$audio$titleParam"
 
-        try {
-            val req = Request.Builder()
-                .url(url)
-                .header("X-Zenkai-Barrier", BARRIER_TOKEN)
-                .header("X-Zenkai-Client", CLIENT_SIGNATURE)
-                .header("User-Agent", USER_AGENT)
-                .build()
+        for (baseOrigin in BASE_URLS) {
+            val url = "$baseOrigin/api/stream?id=$anilistId&ep=$episode&server=$serverNorm&audio=$audio$titleParam"
+            try {
+                val req = Request.Builder()
+                    .url(url)
+                    .header("X-Zenkai-Barrier", BARRIER_TOKEN)
+                    .header("X-Zenkai-Client", CLIENT_SIGNATURE)
+                    .header("User-Agent", USER_AGENT)
+                    .build()
 
-            client.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) return@withContext null
-                val bodyStr = resp.body?.string().orEmpty()
-                val json = JSONObject(bodyStr)
-                if (!json.optBoolean("success", false)) return@withContext null
+                client.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) return@use
+                    val bodyStr = resp.body?.string().orEmpty()
+                    val json = JSONObject(bodyStr)
+                    if (!json.optBoolean("success", false)) return@use
 
-                val rawStreamUrl = json.optString("rawStreamUrl").ifBlank {
-                    json.optString("streamUrl")
-                }
-                if (rawStreamUrl.isBlank()) return@withContext null
-
-                val referer = json.optString("referer").ifBlank {
-                    when (serverNorm) {
-                        "megaplay" -> "https://megaplay.buzz/"
-                        "vidstream" -> "https://vidstream.buzz/"
-                        "flixcloud" -> "https://flixcloud.cc/"
-                        "acdn" -> "https://animesalt.cx/"
-                        else -> "https://megaplay.buzz/"
+                    val edgeStreamUrlRaw = json.optString("streamUrl").trim()
+                    val edgeStreamUrl = when {
+                        edgeStreamUrlRaw.startsWith("/api/") -> "$baseOrigin$edgeStreamUrlRaw"
+                        else -> edgeStreamUrlRaw
                     }
-                }
+                    val rawStreamUrl = json.optString("rawStreamUrl").ifBlank { edgeStreamUrl }
+                    if (rawStreamUrl.isBlank() && edgeStreamUrl.isBlank()) return@use
 
-                // Proxy locally on the device (127.0.0.1) so ExoPlayer bypasses CORS and CDN referer checks
-                val extraHeaders = buildMap {
-                    put("Referer", referer)
-                    val originBase = referer.trimEnd('/')
-                    if (originBase.startsWith("http")) put("Origin", originBase)
-                }
-                val localStreamUrl = StreamProxyServer.buildProxyUrl(
-                    targetUrl = rawStreamUrl,
-                    headers = extraHeaders
-                )
+                    val referer = json.optString("referer").ifBlank {
+                        when (serverNorm) {
+                            "megaplay" -> "https://megaplay.buzz/"
+                            "vidstream" -> "https://vidstream.buzz/"
+                            "flixcloud", "flixcloud-2" -> "https://flixcloud.cc/"
+                            "acdn" -> "https://animesalt.cx/"
+                            else -> "https://megaplay.buzz/"
+                        }
+                    }
+
+                    val useEdgeDirect = edgeStreamUrl.contains("webpage-launchpad.lovable.app/api/public/proxy", ignoreCase = true) ||
+                        edgeStreamUrl.contains("/api/flixcloud/m3u8", ignoreCase = true)
+                    val extraHeaders = if (useEdgeDirect) {
+                        mapOf("Referer" to "$baseOrigin/", "Origin" to baseOrigin)
+                    } else {
+                        buildMap {
+                            put("Referer", referer)
+                            val originBase = referer.trimEnd('/')
+                            if (originBase.startsWith("http")) put("Origin", originBase)
+                        }
+                    }
+                    val finalStreamUrl = if (useEdgeDirect) {
+                        edgeStreamUrl
+                    } else {
+                        StreamProxyServer.buildProxyUrl(
+                            targetUrl = rawStreamUrl,
+                            headers = extraHeaders
+                        )
+                    }
 
                 // Subtitles
                 val subsList = mutableListOf<SubtitleTrack>()
@@ -199,7 +214,8 @@ object ZenkaiBackendResolver {
                 } else null
 
                 val displayName = when (serverNorm) {
-                    "flixcloud" -> "FlixCloud"
+                    "flixcloud" -> "FlixCloud 1"
+                    "flixcloud-2" -> "FlixCloud 2"
                     "vidstream" -> "Vidstream"
                     "megaplay" -> "MegaPlay"
                     "acdn" -> "ACDN"
@@ -209,7 +225,7 @@ object ZenkaiBackendResolver {
                 val result = DirectStreamResult(
                     serverId = "$serverNorm-direct-$audio",
                     serverName = displayName,
-                    streamUrl = localStreamUrl,
+                    streamUrl = finalStreamUrl,
                     isHls = true,
                     audio = audio,
                     headers = extraHeaders,
@@ -220,12 +236,13 @@ object ZenkaiBackendResolver {
                 )
 
                 streamCache[cacheKey] = result
-                Log.i(TAG, "⚡ Stream resolved instantly via backend for server $displayName in episode $episode")
-                result
+                Log.i(TAG, "⚡ Stream resolved instantly via edge ($baseOrigin) for $displayName ep $episode")
+                return@withContext result
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "Backend stream fetch failed ($baseOrigin): ${e.message}")
             }
-        } catch (e: Exception) {
-            Log.w(TAG, "Backend stream fetch failed: ${e.message}")
-            null
         }
+        null
     }
 }

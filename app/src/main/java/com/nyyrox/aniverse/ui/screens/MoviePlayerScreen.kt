@@ -297,6 +297,15 @@ fun MoviePlayerScreen(
     var details by remember(id, type, extensionRequestToken) { mutableStateOf<MovieDetails?>(null) }
     var episodes by remember(id, type, extensionRequestToken) { mutableStateOf<List<MovieEpisode>>(emptyList()) }
     var streamResult by remember(id, type, extensionRequestToken) { mutableStateOf<MovieStreamResult?>(null) }
+    var verifiedServerIds by remember(id, type, currentSeason, currentEpisode, extensionRequestToken) {
+        mutableStateOf<Set<String>>(emptySet())
+    }
+    var probedStreams by remember(id, type, currentSeason, currentEpisode, extensionRequestToken) {
+        mutableStateOf<Map<String, MovieStreamResult>>(emptyMap())
+    }
+    var isProbingServers by remember(id, type, currentSeason, currentEpisode, extensionRequestToken) {
+        mutableStateOf(!isLive && extLockedServer == null)
+    }
     var downloadableFallbackResult by remember(id, type, currentSeason, currentEpisode, extensionRequestToken) { mutableStateOf<MovieStreamResult?>(null) }
     var isLoadingDetails by remember(id, type, extensionRequestToken) { mutableStateOf(true) }
     var isLoadingStream by remember { mutableStateOf(true) }
@@ -587,6 +596,67 @@ fun MoviePlayerScreen(
         }
     }
 
+    LaunchedEffect(id, type, currentSeason, currentEpisode, visibleServers.size, isLive, extLockedServer?.id) {
+        if (isLive || extLockedServer != null) {
+            isProbingServers = false
+            return@LaunchedEffect
+        }
+        val directTargets = visibleServers.filter { it.isDirect }
+        if (directTargets.isEmpty()) {
+            isProbingServers = false
+            return@LaunchedEffect
+        }
+        isProbingServers = true
+        // Let the active server finish resolving first so background probes don't saturate mobile bandwidth/CPU
+        val waitStart = System.currentTimeMillis()
+        while (isLoadingStream && System.currentTimeMillis() - waitStart < 4_500L) {
+            kotlinx.coroutines.delay(250L)
+        }
+        val activeDet = details
+        val targetTmdbId = activeDet?.id?.takeIf { it > 0 } ?: id
+        val targetTitle = activeDet?.title
+        val targetYear = activeDet?.year
+        val targetImdb = activeDet?.imdbId
+        val gate = kotlinx.coroutines.sync.Semaphore(2)
+        try {
+            kotlinx.coroutines.coroutineScope {
+                directTargets.forEach { srv ->
+                    launch(kotlinx.coroutines.Dispatchers.IO) {
+                        if (srv.id in verifiedServerIds) return@launch
+                        gate.acquire()
+                        try {
+                            val probeTimeoutMs = if (srv.id in setOf("hdhub4u", "4khdhub", "uhdmovies", "moviesdrive", "moviesmod")) 22_000L else 12_000L
+                            val res = kotlinx.coroutines.withTimeoutOrNull(probeTimeoutMs) {
+                                runCatching {
+                                    MovieRepository.fetchMovieStream(
+                                        id = targetTmdbId,
+                                        type = if (isTv) "tv" else "movie",
+                                        season = currentSeason,
+                                        episode = currentEpisode,
+                                        title = targetTitle,
+                                        year = targetYear,
+                                        imdbId = targetImdb,
+                                        serverId = srv.id
+                                    )
+                                }.getOrNull()
+                            }
+                            if (res != null && res.success && res.streamUrl.isNotBlank()) {
+                                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                                    verifiedServerIds = verifiedServerIds + srv.id
+                                    probedStreams = probedStreams + (srv.id to res)
+                                }
+                            }
+                        } finally {
+                            gate.release()
+                        }
+                    }
+                }
+            }
+        } finally {
+            isProbingServers = false
+        }
+    }
+
     LaunchedEffect(isLoadingStream, selectedServerId, currentSeason, currentEpisode, selectedDub) {
         if (isLoadingStream) {
             slowExtractionElapsed = false
@@ -857,7 +927,8 @@ fun MoviePlayerScreen(
                         )
                     }
                     else -> {
-                        MovieRepository.fetchMovieStream(
+                        val cachedProbe = if (selectedDub == null) probedStreams[srv.id] else null
+                        cachedProbe ?: MovieRepository.fetchMovieStream(
                             id = activeDetails?.id?.takeIf { it > 0 } ?: id,
                             type = if (isTv) "tv" else "movie",
                             season = currentSeason,
@@ -882,6 +953,8 @@ fun MoviePlayerScreen(
                 } else rawRes
                 if (reqSeq != activeRequestSeq) return@launch
                 if (res?.success == true) {
+                    verifiedServerIds = verifiedServerIds + srv.id
+                    probedStreams = probedStreams + (srv.id to res)
                     streamResult = res
                     val currentQuals = res.streams.map { it.quality }
                     val currentUrls = res.streams.map { it.streamUrl }
@@ -1245,6 +1318,9 @@ fun MoviePlayerScreen(
                 format = s.format,
                 isDownloadOnly = s.isDownloadOnly
             )
+        }.distinctBy { opt ->
+            opt.resolutionNum?.takeIf { it > 0 }?.toString()
+                ?: opt.id.replace(Regex("#\\d+$"), "").trim().lowercase()
         }
     }
 
@@ -1603,7 +1679,27 @@ fun MoviePlayerScreen(
                                             )
                                         }
                                     }
-                                    visibleServers.forEach { srv ->
+                                    if (isProbingServers) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            CircularProgressIndicator(
+                                                modifier = Modifier.size(12.dp),
+                                                strokeWidth = 1.6.dp,
+                                                color = Color(0xFF9A9AA0)
+                                            )
+                                            Text(
+                                                text = "Searching more servers...",
+                                                color = Color(0xFF9A9AA0),
+                                                fontSize = 12.sp
+                                            )
+                                        }
+                                    }
+                                    visibleServers.filter { srv ->
+                                        !srv.isDirect || srv.id in verifiedServerIds || srv.id == selectedServerId
+                                    }.forEach { srv ->
                                         val isSel = srv.id == selectedServerId
                                         Row(
                                             modifier = Modifier
@@ -1996,7 +2092,7 @@ fun MoviePlayerScreen(
                                             }
                                         }
                                     } else emptyList(),
-                                    logoUrl = details?.logo?.takeIf { it.isNotBlank() },
+                                    logoUrl = details?.logoUrl?.takeIf { it.isNotBlank() },
                                     overview = if (isTv) null else details?.overview?.takeIf { it.isNotBlank() },
                                     metaYear = details?.year?.takeIf { it.isNotBlank() },
                                     metaRating = details?.rating?.takeIf { it > 0.0 }?.let { "★ %.1f".format(it) },
@@ -2535,12 +2631,20 @@ fun MoviePlayerScreen(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                                 ) {
-                                    Icon(Icons.Default.Dns, contentDescription = "Switch Server", tint = playerTextPrimary, modifier = Modifier.size(14.dp))
+                                    if (isProbingServers) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(12.dp),
+                                            strokeWidth = 1.6.dp,
+                                            color = playerTextPrimary
+                                        )
+                                    } else {
+                                        Icon(Icons.Default.Dns, contentDescription = "Switch Server", tint = playerTextPrimary, modifier = Modifier.size(14.dp))
+                                    }
                                     Text(
-                                        text = if (isLoadingStream && slowExtractionElapsed) {
-                                            "Wait/Switch · ${currentServer.label}"
-                                        } else {
-                                            currentServer.label
+                                        text = when {
+                                            isProbingServers && verifiedServerIds.isEmpty() -> "Searching servers..."
+                                            isLoadingStream && slowExtractionElapsed -> "Wait/Switch · ${currentServer.label}"
+                                            else -> currentServer.label
                                         },
                                         fontSize = 12.sp,
                                         fontWeight = FontWeight.SemiBold,
@@ -2562,11 +2666,17 @@ fun MoviePlayerScreen(
                                     val installedExtServerIds = remember(installedExtensions) {
                                         installedExtensions.map { it.serverId.lowercase() }.toSet()
                                     }
-                                    val preInstalledServers = remember(visibleServers, installedExtServerIds) {
-                                        visibleServers.filter { it.id.lowercase() !in installedExtServerIds }
+                                    val preInstalledServers = remember(visibleServers, installedExtServerIds, verifiedServerIds, selectedServerId) {
+                                        visibleServers.filter { srv ->
+                                            srv.id.lowercase() !in installedExtServerIds &&
+                                                (!srv.isDirect || srv.id in verifiedServerIds || srv.id == selectedServerId)
+                                        }
                                     }
-                                    val installedExtServers = remember(visibleServers, installedExtServerIds) {
-                                        visibleServers.filter { it.id.lowercase() in installedExtServerIds }
+                                    val installedExtServers = remember(visibleServers, installedExtServerIds, verifiedServerIds, selectedServerId) {
+                                        visibleServers.filter { srv ->
+                                            srv.id.lowercase() in installedExtServerIds &&
+                                                (!srv.isDirect || srv.id in verifiedServerIds || srv.id == selectedServerId)
+                                        }
                                     }
                                     var serverTabPage by remember(pageServerMenuOpen) {
                                         mutableIntStateOf(
@@ -2661,13 +2771,8 @@ fun MoviePlayerScreen(
                                             val sel = srv.id == selectedServerId
                                             DropdownMenuItem(
                                                 text = {
-                                                    val suffix = when {
-                                                        srv.isDirect -> " (Direct)"
-                                                        srv.id in hybridDecryptServerIds && isDirectDecryptFirst -> " (Decrypt+Fallback)"
-                                                        else -> ""
-                                                    }
                                                     Text(
-                                                        text = srv.label + suffix,
+                                                        text = srv.label,
                                                         fontSize = 13.sp,
                                                         fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium,
                                                         color = if (sel) playerTextPrimary else playerTextSecondary
@@ -2681,6 +2786,29 @@ fun MoviePlayerScreen(
                                                         switchToServer(srv.id)
                                                     }
                                                 }
+                                            )
+                                        }
+                                        if (isProbingServers) {
+                                            DropdownMenuItem(
+                                                enabled = false,
+                                                text = {
+                                                    Row(
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                                    ) {
+                                                        CircularProgressIndicator(
+                                                            modifier = Modifier.size(13.dp),
+                                                            strokeWidth = 1.6.dp,
+                                                            color = Color(0xFF9A9AA0)
+                                                        )
+                                                        Text(
+                                                            text = "Searching more servers...",
+                                                            fontSize = 12.sp,
+                                                            color = Color(0xFF9A9AA0)
+                                                        )
+                                                    }
+                                                },
+                                                onClick = {}
                                             )
                                         }
                                     } else {

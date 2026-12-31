@@ -74,7 +74,7 @@ private data class StarParticle(
 fun ZenkaiCommunityCard(
     modifier: Modifier = Modifier,
     telegramUrl: String = "https://t.me/StreamverseOfc",
-    discordUrl: String = "https://discord.gg/kHxHzZtH7"
+    discordUrl: String = "https://discord.gg/VXPfuDn3Qk"
 ) {
     // Generate fixed random star distribution
     val stars = remember {

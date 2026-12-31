@@ -42,6 +42,9 @@ import androidx.compose.material.icons.rounded.AspectRatio
 import androidx.compose.material.icons.rounded.Audiotrack
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bedtime
+import androidx.compose.animation.animateContentSize
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
@@ -120,6 +123,7 @@ fun CineMochySettingsDrawer(
     isAutoQuality: Boolean = true,
     onSelectAutoQuality: (() -> Unit)? = null,
     onSelectQualityTrack: ((CinePlayerQualityOption) -> Unit)? = null,
+    onVideoQualityHeightSelected: ((Int) -> Unit)? = null,
     availableServers: List<com.nyyrox.aniverse.data.extractor.StreamServerOption> = emptyList(),
     currentServerName: String = "",
     onSelectServer: ((com.nyyrox.aniverse.data.extractor.StreamServerOption) -> Unit)? = null,
@@ -185,7 +189,9 @@ fun CineMochySettingsDrawer(
                     .safeDrawingPadding()
                     .padding(12.dp)
                     .width(320.dp)
-                    .fillMaxHeight()
+                    .wrapContentHeight()
+                    .heightIn(max = 560.dp)
+                    .animateContentSize()
                     .clip(RoundedCornerShape(24.dp))
                     .background(Color(0xF0141416))
                     .padding(10.dp)
@@ -228,14 +234,20 @@ fun CineMochySettingsDrawer(
                 ) { p ->
                     Column(
                         modifier = Modifier
-                            .fillMaxSize()
+                            .fillMaxWidth()
+                            .wrapContentHeight()
                             .verticalScroll(rememberScrollState())
                     ) {
                         when (p) {
                             "" -> {
                                 val qualitySummary = if (externalQualityTracks.size > 1) {
-                                    if (isAutoQuality) "Auto"
-                                    else externalQualityTracks.firstOrNull { it.isSelected }?.label ?: "Auto"
+                                    if (isAutoQuality) {
+                                        val activeLabel = externalQualityTracks.firstOrNull { it.isSelected }?.label
+                                            ?: player?.videoSize?.height?.takeIf { it > 0 }?.let { "${it}p" }
+                                        if (!activeLabel.isNullOrBlank()) "Auto ($activeLabel)" else "Auto"
+                                    } else {
+                                        externalQualityTracks.firstOrNull { it.isSelected }?.label ?: "Auto"
+                                    }
                                 } else {
                                     player?.let { selectedTrackLabel(it, C.TRACK_TYPE_VIDEO, trackRev) } ?: "Auto"
                                 }
@@ -356,7 +368,16 @@ fun CineMochySettingsDrawer(
                             }
 
                             "Quality" -> {
-                                if (externalQualityTracks.size > 1) {
+                                val hlsVideoTrackCount = player?.currentTracks?.groups
+                                    ?.filter { it.type == C.TRACK_TYPE_VIDEO }
+                                    ?.sumOf { g -> (0 until g.length).count { g.isTrackSupported(it) } } ?: 0
+                                if (player != null && hlsVideoTrackCount > 1) {
+                                    MochyTrackList(player, C.TRACK_TYPE_VIDEO, trackRev) { pickedH ->
+                                        trackRev++
+                                        if (pickedH != null) onVideoQualityHeightSelected?.invoke(pickedH)
+                                        onDismiss()
+                                    }
+                                } else if (externalQualityTracks.size > 1) {
                                     MochyDrawerItem(
                                         label = "Auto",
                                         selected = isAutoQuality
@@ -374,7 +395,11 @@ fun CineMochySettingsDrawer(
                                         }
                                     }
                                 } else if (player != null) {
-                                    MochyTrackList(player, C.TRACK_TYPE_VIDEO, trackRev) { trackRev++ }
+                                    MochyTrackList(player, C.TRACK_TYPE_VIDEO, trackRev) { pickedH ->
+                                        trackRev++
+                                        if (pickedH != null) onVideoQualityHeightSelected?.invoke(pickedH)
+                                        onDismiss()
+                                    }
                                 } else if (externalQualityTracks.isNotEmpty()) {
                                     externalQualityTracks.forEach { opt ->
                                         MochyDrawerItem(
@@ -649,45 +674,100 @@ private fun MochyDrawerItem(
 }
 
 private fun mochyTrackLabel(f: Format, type: Int, index: Int): String =
-    if (type == C.TRACK_TYPE_VIDEO && f.height > 0) "${f.height}p"
-    else f.label?.takeIf { it.isNotBlank() } ?: f.language?.takeIf { it.isNotBlank() } ?: "Track ${index + 1}"
+    if (type == C.TRACK_TYPE_VIDEO && (f.height > 0 || f.width > 0)) {
+        when {
+            f.width >= 3800 || f.height >= 2100 -> "4K"
+            f.width >= 2500 || f.height >= 1400 -> "1440p"
+            f.width >= 1900 || f.height >= 1000 -> "1080p"
+            f.width >= 1260 || f.height >= 700 -> "720p"
+            f.width >= 840 || f.height >= 460 -> "480p"
+            f.height > 0 -> "${f.height}p"
+            else -> "${f.width}w"
+        }
+    } else f.label?.takeIf { it.isNotBlank() } ?: f.language?.takeIf { it.isNotBlank() } ?: "Track ${index + 1}"
 
 private fun selectedTrackLabel(player: Player, type: Int, @Suppress("UNUSED_PARAMETER") rev: Int): String {
     val params = player.trackSelectionParameters
     if (type in params.disabledTrackTypes) return "Off"
-    val override = params.overrides.values.firstOrNull { it.type == type } ?: return "Auto"
+    val override = params.overrides.values.firstOrNull { it.type == type }
+    if (override == null) {
+        if (type == C.TRACK_TYPE_VIDEO) {
+            val h = player.videoSize.height
+            if (h > 0) return "Auto (${h}p)"
+        }
+        return "Auto"
+    }
     val i = override.trackIndices.firstOrNull() ?: return "Auto"
     return mochyTrackLabel(override.mediaTrackGroup.getFormat(i), type, i)
 }
 
 @Composable
-private fun MochyTrackList(player: Player, type: Int, @Suppress("UNUSED_PARAMETER") rev: Int, onPicked: () -> Unit) {
+private fun MochyTrackList(player: Player, type: Int, @Suppress("UNUSED_PARAMETER") rev: Int, onPicked: (Int?) -> Unit) {
     val params = player.trackSelectionParameters
     val off = type in params.disabledTrackTypes
     val override = params.overrides.values.firstOrNull { it.type == type }
 
-    fun apply(block: TrackSelectionParameters.Builder.() -> Unit) {
+    fun apply(selectedHeight: Int?, block: TrackSelectionParameters.Builder.() -> Unit) {
+        onPicked(selectedHeight)
         player.trackSelectionParameters = params.buildUpon()
             .setTrackTypeDisabled(type, false)
             .clearOverridesOfType(type)
             .apply(block)
             .build()
-        onPicked()
+        if (type == C.TRACK_TYPE_VIDEO && player.isCurrentMediaItemSeekable && player.currentPosition > 500L) {
+            player.seekTo((player.currentPosition - 50L).coerceAtLeast(0L))
+        }
     }
 
-    MochyDrawerItem(label = "Auto", selected = !off && override == null) { apply {} }
-    if (type == C.TRACK_TYPE_TEXT) {
-        MochyDrawerItem(label = "Off", selected = off) { apply { setTrackTypeDisabled(type, true) } }
+    MochyDrawerItem(label = "Auto", selected = !off && override == null) {
+        apply(if (type == C.TRACK_TYPE_VIDEO) 0 else null) {
+            if (type == C.TRACK_TYPE_VIDEO) {
+                setMaxVideoSize(Int.MAX_VALUE, Int.MAX_VALUE)
+                setMaxVideoBitrate(Int.MAX_VALUE)
+                setForceHighestSupportedBitrate(false)
+            }
+        }
     }
-    player.currentTracks.groups.filter { it.type == type }.forEach { group ->
-        for (i in 0 until group.length) {
-            if (group.isTrackSupported(i)) {
-                MochyDrawerItem(
-                    label = mochyTrackLabel(group.getTrackFormat(i), type, i),
-                    selected = !off && override?.mediaTrackGroup == group.mediaTrackGroup && i in override.trackIndices
-                ) {
-                    apply { setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, i)) }
+    if (type == C.TRACK_TYPE_TEXT) {
+        MochyDrawerItem(label = "Off", selected = off) { apply(null) { setTrackTypeDisabled(type, true) } }
+    }
+    val trackEntries = buildList {
+        val seenHeights = mutableSetOf<Int>()
+        val candidates = mutableListOf<Triple<androidx.media3.common.TrackGroup, Int, androidx.media3.common.Format>>()
+        player.currentTracks.groups.filter { it.type == type }.forEach { group ->
+            for (i in 0 until group.length) {
+                if (group.isTrackSupported(i)) {
+                    candidates += Triple(group.mediaTrackGroup, i, group.getTrackFormat(i))
                 }
+            }
+        }
+        val sorted = if (type == C.TRACK_TYPE_VIDEO) {
+            candidates.sortedWith(
+                compareByDescending<Triple<androidx.media3.common.TrackGroup, Int, androidx.media3.common.Format>> {
+                    !off && override?.mediaTrackGroup == it.first && it.second in override.trackIndices
+                }.thenByDescending { it.third.height }
+                    .thenByDescending { it.third.bitrate }
+            )
+        } else candidates
+        for (entry in sorted) {
+            val h = entry.third.height
+            if (type == C.TRACK_TYPE_VIDEO && h > 0 && !seenHeights.add(h)) continue
+            add(entry)
+        }
+    }
+    trackEntries.forEach { (mediaGroup, i, fmt) ->
+        MochyDrawerItem(
+            label = mochyTrackLabel(fmt, type, i),
+            selected = !off && override?.mediaTrackGroup == mediaGroup && i in override.trackIndices
+        ) {
+            val pickedH = if (type == C.TRACK_TYPE_VIDEO && fmt.height > 0) fmt.height else null
+            apply(pickedH) {
+                if (type == C.TRACK_TYPE_VIDEO) {
+                    setMaxVideoSize(Int.MAX_VALUE, Int.MAX_VALUE)
+                    setMaxVideoBitrate(Int.MAX_VALUE)
+                    setForceHighestSupportedBitrate(false)
+                }
+                setOverrideForType(TrackSelectionOverride(mediaGroup, i))
             }
         }
     }

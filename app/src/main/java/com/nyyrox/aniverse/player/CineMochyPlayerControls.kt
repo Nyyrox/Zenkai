@@ -29,6 +29,9 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -197,7 +200,14 @@ internal fun CineMochyTopBar(
                         )
                     } else Modifier
                 )
-                .then(if (isFullscreen) Modifier.displayCutoutPadding() else Modifier)
+                .then(
+                    if (isFullscreen) {
+                        val dir = androidx.compose.ui.platform.LocalLayoutDirection.current
+                        val cutoutPads = WindowInsets.displayCutout.asPaddingValues()
+                        val symH = maxOf(cutoutPads.calculateLeftPadding(dir), cutoutPads.calculateRightPadding(dir))
+                        Modifier.padding(start = symH, end = symH, top = cutoutPads.calculateTopPadding())
+                    } else Modifier
+                )
                 .padding(
                     horizontal = if (isFullscreen) 16.dp else 10.dp,
                     vertical = if (isFullscreen) 10.dp else 8.dp
@@ -453,6 +463,16 @@ internal fun CineMochyCenterControls(
                 hitSize = 64.dp,
                 modifier = Modifier.zenkaiFocus(CircleShape)
             ) {
+                // Material 3 shape morph: circle when paused, rounded square while playing.
+                val corner by androidx.compose.animation.core.animateIntAsState(
+                    if (isPlaying) 30 else 50, spring(dampingRatio = 0.55f, stiffness = 300f), label = "ppCorner"
+                )
+                androidx.compose.foundation.layout.Box(
+                    Modifier.size(64.dp).background(
+                        Color.White.copy(alpha = 0.16f),
+                        androidx.compose.foundation.shape.RoundedCornerShape(percent = corner)
+                    )
+                )
                 AnimatedContent(
                     targetState = isPlaying,
                     transitionSpec = {
@@ -558,7 +578,14 @@ internal fun CineMochyBottomBar(
                         )
                     } else Modifier
                 )
-                .then(if (isFullscreen) Modifier.displayCutoutPadding() else Modifier)
+                .then(
+                    if (isFullscreen) {
+                        val dir = androidx.compose.ui.platform.LocalLayoutDirection.current
+                        val cutoutPads = WindowInsets.displayCutout.asPaddingValues()
+                        val symH = maxOf(cutoutPads.calculateLeftPadding(dir), cutoutPads.calculateRightPadding(dir))
+                        Modifier.padding(start = symH, end = symH, bottom = cutoutPads.calculateBottomPadding())
+                    } else Modifier
+                )
                 .padding(
                     horizontal = if (isFullscreen) 18.dp else 12.dp,
                     vertical = if (isFullscreen) 12.dp else 8.dp

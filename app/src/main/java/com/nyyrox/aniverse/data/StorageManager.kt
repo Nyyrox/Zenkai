@@ -23,6 +23,7 @@ class StorageManager(context: Context) {
         private const val KEY_HISTORY = "key_history"
         private const val KEY_MANGA_BOOKMARKS = "key_manga_bookmarks"
         private const val KEY_MANGA_HISTORY = "key_manga_history"
+        private const val KEY_MANGA_READ_CHAPTERS = "key_manga_read_chapters"
         private const val KEY_NOVEL_HISTORY = "key_novel_history"
         private const val KEY_MOVIE_HISTORY = "key_movie_history"
         private const val KEY_USER_PROFILE = "key_user_profile"
@@ -758,41 +759,52 @@ class StorageManager(context: Context) {
     }
 
     // --- Manga Bookmarks (Series, Chapter, Page) ---
+    private fun sanitizeMeta(v: String?): String? =
+        v?.trim()?.takeIf { it.isNotBlank() && !it.equals("null", ignoreCase = true) && !it.equals("undefined", ignoreCase = true) }
+
     fun getMangaBookmarks(): List<MangaBookmarkItem> {
         val raw = prefs.getString(KEY_MANGA_BOOKMARKS, null) ?: return emptyList()
         return try {
             val array = JSONArray(raw)
             val list = mutableListOf<MangaBookmarkItem>()
             val seenKeys = mutableSetOf<String>()
+            val seenSeriesTitles = mutableSetOf<String>()
             for (i in 0 until array.length()) {
                 val obj = array.getJSONObject(i)
-                val mId = obj.getString("mangaId")
+                val mId = obj.optString("mangaId").trim()
+                if (mId.isBlank() || mId.equals("null", ignoreCase = true)) continue
+                val title = sanitizeMeta(obj.optString("title"))
+                    ?: com.nyyrox.aniverse.data.manga.MangaRepository.extractSlugTitle(mId)
+                    ?: "Manga"
                 val bTypeStr = obj.optString("bookmarkType", "SERIES")
                 val bType = try {
                     com.nyyrox.aniverse.data.manga.MangaBookmarkType.valueOf(bTypeStr)
                 } catch (_: Exception) {
                     com.nyyrox.aniverse.data.manga.MangaBookmarkType.SERIES
                 }
-                val chId = obj.optString("chapterId").takeIf { it.isNotBlank() }
-                val chNum = obj.optString("chapterNumber").takeIf { it.isNotBlank() }
+                val chId = sanitizeMeta(obj.optString("chapterId"))
+                val chNum = sanitizeMeta(obj.optString("chapterNumber"))
                 val pIdx = obj.optInt("pageIndex", 0)
                 val pCount = obj.optInt("pageCount", 0)
 
                 val uniqueKey = "$bType:$mId:${chId ?: chNum ?: ""}:$pIdx"
-                if (mId.isNotBlank() && !seenKeys.contains(uniqueKey)) {
+                val normTitle = com.nyyrox.aniverse.data.manga.MangaTitleMatcher.compact(title)
+                val dupSeriesTitle = bType == com.nyyrox.aniverse.data.manga.MangaBookmarkType.SERIES &&
+                    normTitle.isNotBlank() && !seenSeriesTitles.add(normTitle)
+                if (!dupSeriesTitle && !seenKeys.contains(uniqueKey)) {
                     seenKeys.add(uniqueKey)
                     list.add(
                         MangaBookmarkItem(
                             mangaId = mId,
-                            title = obj.getString("title"),
-                            poster = obj.optString("poster").takeIf { it.isNotBlank() },
-                            type = obj.optString("type", "Manga"),
+                            title = title,
+                            poster = sanitizeMeta(obj.optString("poster")),
+                            type = sanitizeMeta(obj.optString("type")) ?: "Manga",
                             bookmarkType = bType,
                             chapterId = chId,
                             chapterNumber = chNum,
                             pageIndex = pIdx,
                             pageCount = pCount,
-                            latestChapter = obj.optString("latestChapter").takeIf { it.isNotBlank() },
+                            latestChapter = sanitizeMeta(obj.optString("latestChapter")),
                             updatedAt = obj.optLong("updatedAt", System.currentTimeMillis())
                         )
                     )
@@ -1089,6 +1101,64 @@ class StorageManager(context: Context) {
             .putInt("manga_page_${mangaId}_${chapterId}", finalPageIndex)
             .putInt("manga_page_${cleanM}_${finalCleanCh}", finalPageIndex)
             .apply()
+        if (finalChapterId.isNotBlank()) {
+            setMangaChaptersRead(mangaId, listOf(finalChapterId), true)
+        }
+    }
+
+    private fun readChaptersRoot(): JSONObject {
+        val raw = prefs.getString(KEY_MANGA_READ_CHAPTERS, null) ?: return JSONObject()
+        return try { JSONObject(raw) } catch (_: Exception) { JSONObject() }
+    }
+
+    fun getReadMangaChapters(mangaId: String): Set<String> {
+        val root = readChaptersRoot()
+        val cleanM = com.nyyrox.aniverse.data.manga.MangaRepository.cleanWeebId(mangaId)
+        val out = mutableSetOf<String>()
+        for (key in listOf(mangaId, cleanM).distinct()) {
+            if (key.isBlank()) continue
+            val arr = root.optJSONArray(key) ?: continue
+            for (i in 0 until arr.length()) {
+                val ch = arr.optString(i).trim()
+                if (ch.isNotBlank()) {
+                    out.add(ch)
+                    val cleanCh = com.nyyrox.aniverse.data.manga.MangaRepository.cleanChapterId(ch)
+                    if (cleanCh.isNotBlank()) out.add(cleanCh)
+                }
+            }
+        }
+        return out
+    }
+
+    fun setMangaChaptersRead(mangaId: String, chapterIds: List<String>, read: Boolean) {
+        if (mangaId.isBlank() || chapterIds.isEmpty()) return
+        val cleanM = com.nyyrox.aniverse.data.manga.MangaRepository.cleanWeebId(mangaId).ifBlank { mangaId }
+        val root = readChaptersRoot()
+        val current = mutableSetOf<String>()
+        for (key in listOf(mangaId, cleanM).distinct()) {
+            val arr = root.optJSONArray(key) ?: continue
+            for (i in 0 until arr.length()) {
+                val ch = arr.optString(i).trim()
+                if (ch.isNotBlank()) current.add(ch)
+            }
+        }
+        if (read) {
+            for (ch in chapterIds) {
+                if (ch.isNotBlank()) current.add(ch)
+            }
+        } else {
+            val toRemove = chapterIds.flatMap {
+                listOf(it, com.nyyrox.aniverse.data.manga.MangaRepository.cleanChapterId(it))
+            }.toSet()
+            current.removeAll { ch ->
+                ch in toRemove || com.nyyrox.aniverse.data.manga.MangaRepository.cleanChapterId(ch) in toRemove
+            }
+        }
+        val outArr = JSONArray()
+        current.forEach { outArr.put(it) }
+        root.put(cleanM, outArr)
+        if (mangaId != cleanM) root.remove(mangaId)
+        prefs.edit().putString(KEY_MANGA_READ_CHAPTERS, root.toString()).apply()
     }
 
     fun removeMangaHistory(mangaId: String) {
@@ -1589,23 +1659,46 @@ class StorageManager(context: Context) {
         prefs.edit().putString(KEY_MANGA_HISTORY, array.toString()).apply()
     }
 
-    /** Merges cloud manga bookmarks into local storage. */
+    /** Merges cloud/tracker manga bookmarks into local storage without creating duplicates. */
     fun mergeMangaBookmarksFromCloud(items: List<MangaBookmarkItem>) {
         if (items.isEmpty()) return
         val existing = getMangaBookmarks().toMutableList()
-        for (cloudItem in items) {
-            if (cloudItem.mangaId.isBlank() || cloudItem.title.isBlank()) continue
+        for (rawCloud in items) {
+            val cleanTitle = sanitizeMeta(rawCloud.title) ?: continue
+            if (rawCloud.mangaId.isBlank() || rawCloud.mangaId.equals("null", ignoreCase = true)) continue
+            val cloudItem = rawCloud.copy(
+                title = cleanTitle,
+                poster = sanitizeMeta(rawCloud.poster),
+                type = sanitizeMeta(rawCloud.type) ?: "Manga",
+                chapterNumber = sanitizeMeta(rawCloud.chapterNumber),
+                latestChapter = sanitizeMeta(rawCloud.latestChapter)
+            )
             val cleanCloud = com.nyyrox.aniverse.data.manga.MangaRepository.cleanWeebId(cloudItem.mangaId)
-            val alreadyExists = existing.any { loc ->
+            val cloudCompact = com.nyyrox.aniverse.data.manga.MangaTitleMatcher.compact(cleanTitle)
+            val matchIdx = existing.indexOfFirst { loc ->
+                if (loc.bookmarkType != cloudItem.bookmarkType) return@indexOfFirst false
                 val cleanLoc = com.nyyrox.aniverse.data.manga.MangaRepository.cleanWeebId(loc.mangaId)
+                val locCompact = com.nyyrox.aniverse.data.manga.MangaTitleMatcher.compact(loc.title)
                 val sameManga = loc.mangaId == cloudItem.mangaId ||
-                    (cleanCloud.isNotBlank() && cleanLoc == cleanCloud)
-                sameManga &&
-                    loc.bookmarkType == cloudItem.bookmarkType &&
-                    loc.chapterId == cloudItem.chapterId &&
-                    loc.pageIndex == cloudItem.pageIndex
+                    (cleanCloud.isNotBlank() && cleanLoc == cleanCloud) ||
+                    (cloudCompact.isNotBlank() && locCompact == cloudCompact)
+                if (!sameManga) return@indexOfFirst false
+                if (cloudItem.bookmarkType == com.nyyrox.aniverse.data.manga.MangaBookmarkType.SERIES) true
+                else loc.chapterId == cloudItem.chapterId && loc.pageIndex == cloudItem.pageIndex
             }
-            if (!alreadyExists) {
+            if (matchIdx >= 0) {
+                val loc = existing[matchIdx]
+                val locCh = loc.chapterNumber?.toFloatOrNull() ?: 0f
+                val cloudCh = cloudItem.chapterNumber?.toFloatOrNull() ?: 0f
+                val mergedCh = if (cloudCh > locCh) cloudItem.chapterNumber else (loc.chapterNumber ?: cloudItem.chapterNumber)
+                existing[matchIdx] = loc.copy(
+                    poster = loc.poster ?: cloudItem.poster,
+                    type = loc.type?.takeIf { it.isNotBlank() && !it.equals("null", ignoreCase = true) } ?: cloudItem.type,
+                    chapterNumber = mergedCh,
+                    latestChapter = loc.latestChapter ?: cloudItem.latestChapter,
+                    updatedAt = maxOf(loc.updatedAt, cloudItem.updatedAt)
+                )
+            } else {
                 existing.add(cloudItem)
             }
         }

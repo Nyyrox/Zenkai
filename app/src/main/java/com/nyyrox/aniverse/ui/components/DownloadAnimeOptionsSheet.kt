@@ -242,7 +242,8 @@ fun DownloadAnimeOptionsSheet(
         if (isAcdnMapped) {
             list.add(Provider("animesalt-direct-dub", "ACDN", "https://animesalt.cx", "Multi-Audio", isDirectStream = true, isMultiAudio = true))
         }
-        list.add(Provider("flixcloud-$audioKey", "FlixCloud", "https://reanime.to", "HD", isDirectStream = true))
+        list.add(Provider("flixcloud-$audioKey", "FlixCloud 1", "https://reanime.to", "HD", isDirectStream = true))
+        list.add(Provider("flixcloud-2-$audioKey", "FlixCloud 2", "https://reanime.to", "HD", isDirectStream = true))
         list.add(Provider("vidstream-direct-$audioKey", "Vidstream", "https://anikoto.to", "HD", isDirectStream = true))
         list.add(Provider("megaplay-direct-$audioKey", "MegaPlay", "https://anikoto.to", "HD", isDirectStream = true))
         list
@@ -273,7 +274,7 @@ fun DownloadAnimeOptionsSheet(
                 ?: matchingSaved
                 ?: firstDirect
                 ?: availableProviders.firstOrNull()
-                ?: Provider("flixcloud-sub", "FlixCloud", "https://reanime.to", "HD", isDirectStream = true)
+                ?: Provider("flixcloud-sub", "FlixCloud 1", "https://reanime.to", "HD", isDirectStream = true)
         )
     }
 
@@ -529,6 +530,8 @@ fun DownloadAnimeOptionsSheet(
                 val targetServerType = when {
                     selectedProvider.name.contains("ACDN", ignoreCase = true) || selectedProvider.id.contains("acdn", ignoreCase = true) ->
                         com.nyyrox.aniverse.data.extractor.ServerType.ACDN
+                    selectedProvider.name.contains("FlixCloud 2", ignoreCase = true) || selectedProvider.id.contains("flixcloud-2", ignoreCase = true) || selectedProvider.id.contains("flixcloud2", ignoreCase = true) ->
+                        com.nyyrox.aniverse.data.extractor.ServerType.FLIXCLOUD_2
                     selectedProvider.name.contains("FlixCloud", ignoreCase = true) || selectedProvider.id.contains("flixcloud", ignoreCase = true) ->
                         com.nyyrox.aniverse.data.extractor.ServerType.FLIXCLOUD
                     selectedProvider.name.contains("Vidstream", ignoreCase = true) || selectedProvider.id.contains("vidstream", ignoreCase = true) ->
@@ -662,6 +665,7 @@ fun DownloadAnimeOptionsSheet(
     }
     val dragRange = with(density) { 420.dp.toPx() }
 
+    val sheetScrollState = rememberScrollState()
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
@@ -681,13 +685,6 @@ fun DownloadAnimeOptionsSheet(
         CompositionLocalProvider(LocalOverscrollFactory provides null) {
         Column(
             modifier = Modifier
-                .graphicsLayer {
-                    val p = (dragPx() / dragRange).coerceIn(0f, 1f)
-                    transformOrigin = TransformOrigin(0.5f, 0f)
-                    scaleX = 1f - 0.05f * p
-                    scaleY = 1f - 0.05f * p
-                    alpha = 1f - 0.45f * p
-                }
                 .fillMaxWidth()
                 .navigationBarsPadding()
         ) {
@@ -695,7 +692,7 @@ fun DownloadAnimeOptionsSheet(
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f, fill = false)
-                .verticalScroll(rememberScrollState())
+                .verticalScroll(sheetScrollState)
                 .padding(horizontal = 20.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(18.dp)
         ) {

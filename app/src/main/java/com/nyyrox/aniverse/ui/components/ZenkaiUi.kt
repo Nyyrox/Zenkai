@@ -106,7 +106,12 @@ class ZkHaptics(private val view: View) {
     fun reject() = play(
         if (Build.VERSION.SDK_INT >= 30) HapticFeedbackConstants.REJECT else HapticFeedbackConstants.LONG_PRESS
     )
-    private fun play(type: Int) { view.performHapticFeedback(type) }
+    private fun play(type: Int) {
+        if (com.nyyrox.aniverse.ui.theme.ZenkaiHaptics.level <= 0) return
+        if (!view.performHapticFeedback(type, HapticFeedbackConstants.FLAG_IGNORE_VIEW_SETTING)) {
+            com.nyyrox.aniverse.util.AppHaptics.tick(view.context)
+        }
+    }
 }
 
 @Composable
@@ -125,11 +130,12 @@ fun Modifier.zkPressable(
     haptic: Boolean = true,
     onClick: () -> Unit,
 ): Modifier {
+    val reduceMotion = com.nyyrox.aniverse.ui.theme.ZenkaiHaptics.reduceMotion
     val haptics = rememberZkHaptics()
     val source = remember { MutableInteractionSource() }
     val pressed by source.collectIsPressedAsState()
     val scale = animateFloatAsState(
-        if (pressed) pressedScale else 1f,
+        if (pressed && !reduceMotion) pressedScale else 1f,
         spring(dampingRatio = 0.6f, stiffness = Spring.StiffnessMedium),
         label = "zkPress",
     )
@@ -144,10 +150,15 @@ fun Modifier.zkPressable(
 /** Staggered rise-in. Use only in non-lazy columns so it plays once per page visit. */
 @Composable
 fun Modifier.zkEnter(order: Int): Modifier {
-    val progress = remember { Animatable(0f) }
-    LaunchedEffect(Unit) {
-        delay(order.coerceIn(0, 8) * 40L)
-        progress.animateTo(1f, spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessLow))
+    val reduceMotion = com.nyyrox.aniverse.ui.theme.ZenkaiHaptics.reduceMotion
+    val progress = remember { Animatable(if (reduceMotion) 1f else 0f) }
+    LaunchedEffect(reduceMotion) {
+        if (reduceMotion) {
+            progress.snapTo(1f)
+        } else {
+            delay(order.coerceIn(0, 8) * 40L)
+            progress.animateTo(1f, spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessLow))
+        }
     }
     return graphicsLayer {
         alpha = progress.value.coerceIn(0f, 1f)
