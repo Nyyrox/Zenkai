@@ -817,7 +817,7 @@ private fun RepositoriesOverviewTab(
             modifier = Modifier.weight(1f),
             contentPadding = PaddingValues(vertical = 8.dp)
         ) {
-            items(pluginRepos, key = { it.id }) { repo ->
+            items(pluginRepos.distinctBy { it.id }, key = { "repo_${it.id}" }) { repo ->
                 val repoEntries = externalEntries.filter { repoOwnsEntry(repo, it) }
                 val installedHere = repoEntries.count { isCatalogEntryInstalled(it, installedExtensions) }
                 Row(
@@ -1146,7 +1146,7 @@ private fun RepositoriesOverviewTab(
                     }
                 }
                 if (showMirrorsExpanded) {
-                    items(urlMirrorRepos, key = { it.id }) { mirror ->
+                    items(urlMirrorRepos.distinctBy { it.id }, key = { "mirror_${it.id}" }) { mirror ->
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -1893,7 +1893,7 @@ private fun KindExtensionsTab(
             HorizontalDivider(color = MonoHairline, thickness = 0.5.dp, modifier = Modifier.padding(horizontal = 18.dp))
         }
 
-        items(customKindRepos, key = { "cust_${it.id}" }) { repo ->
+        items(customKindRepos.distinctBy { it.id }, key = { "cust_${it.id}" }) { repo ->
             val repoCount = externalEntries.count { repoOwnsEntry(repo, it) && it.pluginKind == targetKind }
             Row(
                 modifier = Modifier

@@ -783,7 +783,6 @@ object MovieRepository {
             val srvHdPlay4u = MovieServerOption("hdplay4u", "HDPlay4u", listOf("Multi-Audio", "1080p", "HLS"), isDirect = true)
             val srvHdHub4u = MovieServerOption("hdhub4u", "HDHub4u", listOf("IMDb", "Dual Audio", "4K"), isDirect = true)
             val srvVegaMovies = MovieServerOption("vegamovies", "VegaMovies", listOf("Hindi", "Dual Audio", "Fast"), isDirect = true)
-            val srvMovieBox = MovieServerOption("moviebox", "MovieBox", listOf("Direct", "Multi audio"), isDirect = true)
             val srvBollyflix = MovieServerOption("bollyflix", "Bollyflix", listOf("Hindi", "Dual Audio"), isDirect = true)
             val srvMoviesDrive = MovieServerOption("moviesdrive", "MoviesDrive", listOf("IMDb", "4K", "Series"), isDirect = true)
             val srvStreamPlay = MovieServerOption("streamplay", "StreamPlay", listOf("MoveNerds", "VidRock", "VadaPav"), isDirect = true)
@@ -799,7 +798,7 @@ object MovieRepository {
             if (preferRegional) {
                 addAll(
                     listOf(
-                        srvHdPlay4u, srvHdHub4u, srvVegaMovies, srvMovieBox, srvBollyflix,
+                        srvHdPlay4u, srvHdHub4u, srvVegaMovies, srvBollyflix,
                         srvMoviesDrive, srv4kHdHub, srvUhdMovies, srvFmFtp, srvVidRock,
                         srvStreamPlay, srvVaPlayer, srvMoviesMod, srvDudeFilms, srvRogMovies
                     )
@@ -807,7 +806,7 @@ object MovieRepository {
             } else {
                 addAll(
                     listOf(
-                        srvMoviesDrive, srvHdHub4u, srvHdPlay4u, srvMovieBox, srvStreamPlay,
+                        srvMoviesDrive, srvHdHub4u, srvHdPlay4u, srvStreamPlay,
                         srvVaPlayer, srvFmFtp, srvVidRock, srv4kHdHub, srvUhdMovies,
                         srvVegaMovies, srvBollyflix, srvMoviesMod, srvDudeFilms, srvRogMovies
                     )

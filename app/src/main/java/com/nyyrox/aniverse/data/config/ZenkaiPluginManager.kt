@@ -1452,7 +1452,7 @@ object ZenkaiPluginManager {
         val guessedName = name?.trim()?.takeIf { it.isNotBlank() }
             ?: clean.substringAfter("//").substringBefore("/").replace("raw.githubusercontent.com", "GitHub Repo")
         val item = PluginRepoSource(
-            id = "custom_${System.currentTimeMillis()}",
+            id = "custom_${System.currentTimeMillis()}_${java.util.UUID.randomUUID().toString().take(6)}",
             name = guessedName,
             url = clean,
             kind = "cs_plugins",
@@ -1494,7 +1494,7 @@ object ZenkaiPluginManager {
             existing.id
         } else {
             val item = PluginRepoSource(
-                id = "custom_${System.currentTimeMillis()}",
+                id = "custom_${System.currentTimeMillis()}_${java.util.UUID.randomUUID().toString().take(6)}",
                 name = effectiveName ?: clean.substringAfter("//").substringBefore("/").replace("raw.githubusercontent.com", "GitHub Repo"),
                 url = clean,
                 kind = "cs_plugins",

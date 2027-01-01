@@ -151,10 +151,30 @@ object ZenkaiBackendResolver {
                         }
                     }
 
-                    val useEdgeDirect = edgeStreamUrl.contains("webpage-launchpad.lovable.app/api/public/proxy", ignoreCase = true) ||
+                    val isFlix = serverNorm == "flixcloud" || serverNorm == "flixcloud-2"
+                    val flixLocalPair = if (isFlix && rawStreamUrl.contains("parse-flixcloud", ignoreCase = true)) {
+                        runCatching {
+                            val parsed = android.net.Uri.parse(rawStreamUrl)
+                            val inner = parsed.getQueryParameter("url").orEmpty()
+                            val wp = parsed.getQueryParameter("w_payload").orEmpty()
+                            val pkB64 = if (wp.isNotBlank()) ReAnimeResolver.extractPkFromWasmB64(wp) else ""
+                            if (inner.startsWith("http", ignoreCase = true) && pkB64.isNotBlank()) inner to pkB64 else null
+                        }.getOrNull()
+                    } else null
+
+                    val useEdgeDirect = flixLocalPair == null && (
+                        edgeStreamUrl.contains("webpage-launchpad.lovable.app/api/public/proxy", ignoreCase = true) ||
                         edgeStreamUrl.contains("/api/flixcloud/m3u8", ignoreCase = true)
-                    val extraHeaders = if (useEdgeDirect) {
-                        mapOf("Referer" to "$baseOrigin/", "Origin" to baseOrigin)
+                    )
+                    val extraHeaders = if (flixLocalPair != null) {
+                        mapOf(
+                            "Referer" to "https://flixcloud.cc/",
+                            "Origin" to "https://flixcloud.cc",
+                            "X-Flix-Pk" to flixLocalPair.second,
+                            "X-Is-Hls" to "1"
+                        )
+                    } else if (useEdgeDirect) {
+                        mapOf("Referer" to "https://zenkai.cfd/", "Origin" to "https://zenkai.cfd")
                     } else {
                         buildMap {
                             put("Referer", referer)
@@ -162,10 +182,13 @@ object ZenkaiBackendResolver {
                             if (originBase.startsWith("http")) put("Origin", originBase)
                         }
                     }
-                    val finalStreamUrl = if (useEdgeDirect) {
-                        edgeStreamUrl
-                    } else {
-                        StreamProxyServer.buildProxyUrl(
+                    val finalStreamUrl = when {
+                        flixLocalPair != null -> StreamProxyServer.buildProxyUrl(
+                            targetUrl = flixLocalPair.first,
+                            headers = extraHeaders
+                        )
+                        useEdgeDirect -> edgeStreamUrl
+                        else -> StreamProxyServer.buildProxyUrl(
                             targetUrl = rawStreamUrl,
                             headers = extraHeaders
                         )

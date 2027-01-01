@@ -1412,6 +1412,8 @@ fun CinePlayerView(
     var morphAnchor by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
     var bottomBarHeightPx by remember { mutableIntStateOf(0) }
     var lastSelectedSubId by remember { mutableStateOf<String?>(null) }
+    var preferredSubLabel by remember { mutableStateOf<String?>(null) }
+    var preferredSubSource by remember { mutableStateOf<String?>(null) }
 
     // Caption State & Customization
     var activeLoadedCues by remember(episode, season) { mutableStateOf<List<SubtitleCue>>(emptyList()) }
@@ -1814,8 +1816,22 @@ fun CinePlayerView(
         fun matchesLang(tr: SubtitleTrack, lang: String): Boolean =
             tr.language.equals(lang, ignoreCase = true) || tr.label.contains(lang, ignoreCase = true)
 
-        fun pickPrioritySub(list: List<SubtitleTrack>): SubtitleTrack? =
-            list.firstOrNull { activeServer.isNotBlank() && it.source.lowercase(Locale.US).contains(activeServer) && matchesLang(it, preferredSubLanguage) }
+        fun pickPrioritySub(list: List<SubtitleTrack>): SubtitleTrack? {
+            val userLabel = preferredSubLabel?.trim().orEmpty()
+            val userSource = preferredSubSource?.trim().orEmpty()
+            if (userLabel.isNotBlank()) {
+                list.firstOrNull {
+                    it.label.equals(userLabel, ignoreCase = true) &&
+                        (userSource.isBlank() || it.source.equals(userSource, ignoreCase = true))
+                }?.let { return it }
+                list.firstOrNull { it.label.equals(userLabel, ignoreCase = true) }?.let { return it }
+                if (userSource.isNotBlank()) {
+                    list.firstOrNull {
+                        matchesLang(it, preferredSubLanguage) && it.source.equals(userSource, ignoreCase = true)
+                    }?.let { return it }
+                }
+            }
+            return list.firstOrNull { activeServer.isNotBlank() && it.source.lowercase(Locale.US).contains(activeServer) && matchesLang(it, preferredSubLanguage) }
                 ?: list.firstOrNull { isActiveServerSub(it) && matchesLang(it, preferredSubLanguage) }
                 ?: list.firstOrNull { activeServer.isNotBlank() && it.source.lowercase(Locale.US).contains(activeServer) && matchesLang(it, "English") }
                 ?: list.firstOrNull { isActiveServerSub(it) && matchesLang(it, "English") }
@@ -1824,6 +1840,7 @@ fun CinePlayerView(
                 ?: list.firstOrNull { matchesLang(it, preferredSubLanguage) }
                 ?: list.firstOrNull { matchesLang(it, "English") }
                 ?: list.firstOrNull()
+        }
 
         var candidateTrack = pickPrioritySub(externalSubtitles)
 
@@ -2214,13 +2231,13 @@ fun CinePlayerView(
                 disableMatroskaCueSeek = isUnseekableRemote
             )
 
-            // Fast hls.js-like LoadControl thresholds for snappy startup, seek & quality switching
+            // CloudStream-tuned LoadControl + live-edge low-latency buffer thresholds when playing live streams
             val loadControl = DefaultLoadControl.Builder()
                 .setBufferDurationsMs(
-                    /* minBufferMs = */ if (props.isLiveStream) 6_000 else 15_000,
-                    /* maxBufferMs = */ if (props.isLiveStream) 25_000 else 50_000,
-                    /* bufferForPlaybackMs = */ if (props.isLiveStream) 750 else 500,
-                    /* bufferForPlaybackAfterRebufferMs = */ if (props.isLiveStream) 1_500 else 1_200
+                    /* minBufferMs = */ if (props.isLiveStream) 6_000 else 20_000,
+                    /* maxBufferMs = */ if (props.isLiveStream) 25_000 else 60_000,
+                    /* bufferForPlaybackMs = */ if (props.isLiveStream) 750 else 1_500,
+                    /* bufferForPlaybackAfterRebufferMs = */ if (props.isLiveStream) 1_500 else 3_000
                 )
                 .setPrioritizeTimeOverSizeThresholds(true)
                 .setBackBuffer(if (props.isLiveStream) 5_000 else 30_000, !props.isLiveStream)
@@ -2231,7 +2248,7 @@ fun CinePlayerView(
                 decoderMode = decoderMode
             )
             val bandwidthMeter = DefaultBandwidthMeter.Builder(context)
-                .setInitialBitrateEstimate(2_200_000L)
+                .setInitialBitrateEstimate(8_000_000L)
                 .build()
             val mediaSourceFactory = androidx.media3.exoplayer.source.DefaultMediaSourceFactory(dataSourceFactory, extractorsFactory)
             val player = adopted?.player ?: ExoPlayer.Builder(context, renderersFactory)
@@ -2955,12 +2972,24 @@ fun CinePlayerView(
                                         code == PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED) &&
                                         !playUrl.contains(".mp4", ignoreCase = true) &&
                                         !playUrl.contains(".mkv", ignoreCase = true))
+                                val fallbackTargetUrl = if (playUrl.contains("webpage-launchpad.lovable.app/api/public/proxy", ignoreCase = true)) {
+                                    runCatching {
+                                        android.net.Uri.parse(playUrl).getQueryParameter("url")
+                                            ?.takeIf { it.startsWith("http", ignoreCase = true) }
+                                    }.getOrNull() ?: playUrl
+                                } else {
+                                    playUrl
+                                }
                                 val proxyHdrs = buildMap {
                                     putAll(effectiveHeaders)
+                                    if (fallbackTargetUrl != playUrl && fallbackTargetUrl.contains("flixcloud", ignoreCase = true)) {
+                                        put("Referer", "https://flixcloud.cc/")
+                                        put("Origin", "https://flixcloud.cc")
+                                    }
                                     if (retryAsHls) put("X-Is-Hls", "1")
                                     put("X-Cs3-Stream", "1")
                                 }
-                                val proxyUrl = StreamProxyServer.buildProxyUrl(playUrl, proxyHdrs)
+                                val proxyUrl = StreamProxyServer.buildProxyUrl(fallbackTargetUrl, proxyHdrs)
                                 android.util.Log.w("CinePlayerView", "Direct stream failed ($code), trying fallback via StreamProxyServer once (hls=$retryAsHls): $proxyUrl")
                                 val fallbackItem = mediaItem.buildUpon()
                                     .setUri(Uri.parse(proxyUrl))
@@ -6704,6 +6733,9 @@ fun CinePlayerView(
 
     val handleSelectSubtitleTrack: (SubtitleTrack) -> Unit = handle@{ sub ->
         lastSelectedSubId = sub.id
+        preferredSubLabel = sub.label
+        preferredSubSource = sub.source
+        if (sub.language.isNotBlank()) preferredSubLanguage = sub.language
         if (sub.url.startsWith("embedded://")) {
             val parts = sub.url.removePrefix("embedded://").split("/")
             val gIdx = parts.getOrNull(0)?.toIntOrNull()

@@ -343,9 +343,10 @@ object ReAnimeResolver {
                 }
             }
 
+            val isServer2 = serverObj.optString("serverName").contains("2")
             DirectStreamResult(
-                serverId = "flixcloud-$audio",
-                serverName = "FlixCloud",
+                serverId = if (isServer2) "flixcloud-2-$audio" else "flixcloud-$audio",
+                serverName = if (isServer2) "FlixCloud 2" else "FlixCloud 1",
                 streamUrl = finalPlayableUrl,
                 isHls = true,
                 audio = audio,
@@ -406,6 +407,11 @@ object ReAnimeResolver {
         }
         return value to idx
     }
+
+    internal fun extractPkFromWasmB64(wPayloadB64: String): String = runCatching {
+        if (wPayloadB64.isBlank()) return@runCatching ""
+        extractPkFromWasm(Base64.decode(wPayloadB64, Base64.DEFAULT))
+    }.getOrDefault("")
 
     private fun extractPkFromWasm(wasm: ByteArray): String {
         var pos = 8

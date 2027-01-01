@@ -1044,7 +1044,11 @@ object MovieBoxResolver {
             val cYear = c.releaseDate?.take(4)?.toIntOrNull() ?: 0
             if (targetYearNum > 0 && cYear > 0) {
                 val diff = abs(cYear - targetYearNum)
-                val maxAllowedDiff = if (targetType == "tv") 3 else 2
+                val maxAllowedDiff = when {
+                    targetType == "tv" -> 3
+                    targetYearNum >= 2025 -> 0
+                    else -> 1
+                }
                 when {
                     diff == 0 -> score += 50
                     diff == 1 -> score += 15
@@ -1385,7 +1389,7 @@ object MovieBoxResolver {
                     listOf(
                         async { queryMirror(H5_WEB_MIRROR_BASE, "/wefeed-h5api-bff/subject/play?subjectId=$playSubjectId&se=$querySe&ep=$queryEp&detailPath=$encPath&streamSignType=0&supportCodecs%5Bhevc%5D=1&supportCodecs%5Bh264%5D=1", "$H5_WEB_MIRROR_BASE/") },
                         async { queryMirror(H5_API_BASE, "/wefeed-h5api-bff/subject/play?$h5Params", "$H5_WEB_MIRROR_BASE/", "https://fmoviesunblocked.net") },
-                        async { queryMirror(H5_API_BASE, "/wefeed-h5api-bff/subject/download?$h5Params", "$H5_WEB_MIRROR_BASE/", "https://fmoviesunblocked.net") }
+                        async { queryMirror(H5_API_BASE, "/wefeed-h5api-bff/subject/download?subjectId=$playSubjectId&se=$querySe&ep=$queryEp&detailPath=$encPath", "$H5_WEB_MIRROR_BASE/", "https://fmoviesunblocked.net") }
                     ).awaitAll().filterNotNull()
                 }
                 val mirrorJobs = if (primaryMirrors.any { it.streams.isNotEmpty() }) {
@@ -1539,7 +1543,27 @@ object MovieBoxResolver {
                         val rawResStr = st.optString("resolutions").ifBlank { st.optString("resolution") }
                         val fallback = st.optInt("resolution", 1080)
                         val (resVal, qualLabel) = parseResolution(rawResStr, fallback)
-                        if (seenQualities.contains(resVal)) continue
+                        val codecLbl = normalizeCodecLabel(st.optString("codecName"))
+                        val existingIdx = rawStreams.indexOfFirst { it.resolutionNum == resVal && it.codec == codecLbl }
+                        if (existingIdx >= 0) {
+                            val existing = rawStreams[existingIdx]
+                            val betterDuration = stDur > existing.duration + 60.0
+                            val betterSize = stDur >= existing.duration - 5.0 && stSize > existing.size && existing.duration in 1.0..960.0
+                            if (betterDuration || betterSize) {
+                                seenUrls.add(stUrl)
+                                rawStreams[existingIdx] = RawStream(
+                                    quality = qualLabel,
+                                    resolutionNum = resVal,
+                                    url = stUrl,
+                                    size = stSize,
+                                    duration = stDur,
+                                    codec = codecLbl,
+                                    signCookie = st.optString("signCookie").trim(),
+                                    streamFormat = st.optString("format").trim()
+                                )
+                            }
+                            continue
+                        }
 
                         seenUrls.add(stUrl)
                         seenQualities.add(resVal)
@@ -1550,7 +1574,7 @@ object MovieBoxResolver {
                                 url = stUrl,
                                 size = stSize,
                                 duration = stDur,
-                                codec = normalizeCodecLabel(st.optString("codecName")),
+                                codec = codecLbl,
                                 signCookie = st.optString("signCookie").trim(),
                                 streamFormat = st.optString("format").trim()
                             )
@@ -1596,7 +1620,27 @@ object MovieBoxResolver {
                                 val rawResStr = st.optString("resolutions").ifBlank { st.optString("resolution") }
                                 val fallback = st.optInt("resolution", 1080)
                                 val (resVal, qualLabel) = parseResolution(rawResStr, fallback)
-                                if (seenQualities.contains(resVal)) continue
+                                val codecLbl = normalizeCodecLabel(st.optString("codecName"))
+                                val existingIdx = rawStreams.indexOfFirst { it.resolutionNum == resVal && it.codec == codecLbl }
+                                if (existingIdx >= 0) {
+                                    val existing = rawStreams[existingIdx]
+                                    val betterDuration = stDur > existing.duration + 60.0
+                                    val betterSize = stDur >= existing.duration - 5.0 && stSize > existing.size && existing.duration in 1.0..960.0
+                                    if (betterDuration || betterSize) {
+                                        seenUrls.add(stUrl)
+                                        rawStreams[existingIdx] = RawStream(
+                                            quality = qualLabel,
+                                            resolutionNum = resVal,
+                                            url = stUrl,
+                                            size = stSize,
+                                            duration = stDur,
+                                            codec = codecLbl,
+                                            signCookie = st.optString("signCookie").trim(),
+                                            streamFormat = st.optString("format").trim()
+                                        )
+                                    }
+                                    continue
+                                }
                                 seenUrls.add(stUrl)
                                 seenQualities.add(resVal)
                                 rawStreams.add(
@@ -1606,7 +1650,7 @@ object MovieBoxResolver {
                                         url = stUrl,
                                         size = stSize,
                                         duration = stDur,
-                                        codec = normalizeCodecLabel(st.optString("codecName")),
+                                        codec = codecLbl,
                                         signCookie = st.optString("signCookie").trim(),
                                         streamFormat = st.optString("format").trim()
                                     )
@@ -1638,6 +1682,9 @@ object MovieBoxResolver {
                 val fullLengthOnly = rawStreams.filter { it.duration <= 0.0 || it.duration >= 300.0 || it.size >= 80_000_000L }
                 if (fullLengthOnly.isNotEmpty()) {
                     rawStreams.retainAll(fullLengthOnly.toSet())
+                }
+                if (rawStreams.any { it.duration > 960.0 }) {
+                    rawStreams.removeAll { it.duration in 1.0..960.0 }
                 }
             }
             if (expectedRuntimeSec > 0.0 && withKnownDur.isNotEmpty()) {

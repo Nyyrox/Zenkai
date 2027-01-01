@@ -1131,9 +1131,16 @@ fun PlayerScreen(
 
         activeDirectJob = coroutineScope.launch {
             try {
-                if (!inPartySession && explicitKey != null && com.nyyrox.aniverse.data.movie.MovieRepository.isTmdbDirectServerId(explicitKey)) {
-                    val srvKey = explicitKey.lowercase()
-                    val srvLabel = com.nyyrox.aniverse.data.config.ZenkaiPluginManager.findInstalledByServerId(srvKey)?.name
+                val extOrTmdbKey = requestedServerKey?.trim()?.takeIf { it.isNotBlank() } ?: explicitKey
+                val matchedInstalledExt = if (!inPartySession && extOrTmdbKey != null) {
+                    com.nyyrox.aniverse.data.config.ZenkaiPluginManager.findInstalledByServerId(extOrTmdbKey)
+                        ?: explicitKey?.let { com.nyyrox.aniverse.data.config.ZenkaiPluginManager.findInstalledByServerId(it) }
+                } else null
+                if (!inPartySession && extOrTmdbKey != null &&
+                    (matchedInstalledExt != null || com.nyyrox.aniverse.data.movie.MovieRepository.isTmdbDirectServerId(extOrTmdbKey))
+                ) {
+                    val srvKey = matchedInstalledExt?.serverId ?: extOrTmdbKey.lowercase()
+                    val srvLabel = matchedInstalledExt?.name
                         ?: com.nyyrox.aniverse.data.movie.MovieRepository.ANIME_TMDB_DIRECT_SERVERS
                             .firstOrNull { it.first.equals(srvKey, ignoreCase = true) }?.second
                         ?: srvKey

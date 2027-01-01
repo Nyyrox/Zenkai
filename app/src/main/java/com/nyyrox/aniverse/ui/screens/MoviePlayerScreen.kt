@@ -257,18 +257,18 @@ fun MoviePlayerScreen(
             val pref = storage.getPreferredMovieServerId(id, type)
             val initial = when {
                 pref.isNullOrBlank() || pref.equals("auto", ignoreCase = true) -> {
-                    candidatePool.firstOrNull { it.id == "moviebox" }?.id
+                    candidatePool.firstOrNull { it.id == "hdplay4u" }?.id
                         ?: candidatePool.firstOrNull { it.id == "acdn" }?.id
                         ?: candidatePool.firstOrNull()?.id
-                        ?: "moviebox"
+                        ?: "hdplay4u"
                 }
                 candidatePool.any { it.id.equals(pref, ignoreCase = true) } ->
                     candidatePool.first { it.id.equals(pref, ignoreCase = true) }.id
-                else -> candidatePool.firstOrNull { it.id == "moviebox" }?.id
+                else -> candidatePool.firstOrNull { it.id == "hdplay4u" }?.id
                     ?: candidatePool.firstOrNull { it.id == "acdn" }?.id
                     ?: visibleServers.firstOrNull()?.id
                     ?: candidatePool.firstOrNull()?.id
-                    ?: "moviebox"
+                    ?: "hdplay4u"
             }
             mutableStateOf(initial)
         }
@@ -280,7 +280,7 @@ fun MoviePlayerScreen(
                 selectedServerId = extLockedServer.id
             }
         } else if (partyPinnedServerId == null && partyInitApplied && selectedServerId != "downloaded_offline" && visibleServers.none { it.id == selectedServerId }) {
-            val fallbackId = visibleServers.firstOrNull { it.id == "moviebox" }?.id
+            val fallbackId = visibleServers.firstOrNull { it.id == "hdplay4u" }?.id
                 ?: visibleServers.firstOrNull { it.id == "acdn" }?.id
                 ?: visibleServers.firstOrNull()?.id
             if (fallbackId != null) {
@@ -298,6 +298,9 @@ fun MoviePlayerScreen(
     var episodes by remember(id, type, extensionRequestToken) { mutableStateOf<List<MovieEpisode>>(emptyList()) }
     var streamResult by remember(id, type, extensionRequestToken) { mutableStateOf<MovieStreamResult?>(null) }
     var verifiedServerIds by remember(id, type, currentSeason, currentEpisode, extensionRequestToken) {
+        mutableStateOf<Set<String>>(emptySet())
+    }
+    var probingServerIds by remember(id, type, currentSeason, currentEpisode, extensionRequestToken) {
         mutableStateOf<Set<String>>(emptySet())
     }
     var probedStreams by remember(id, type, currentSeason, currentEpisode, extensionRequestToken) {
@@ -516,10 +519,10 @@ fun MoviePlayerScreen(
         val serverPool = visibleServers
         val isAutoSelection = serverId.equals("auto", ignoreCase = true)
         val resolvedId = if (isAutoSelection) {
-            serverPool.firstOrNull { it.id == "moviebox" }?.id
+            serverPool.firstOrNull { it.id == "hdplay4u" }?.id
                 ?: serverPool.firstOrNull { it.id == "acdn" }?.id
                 ?: serverPool.firstOrNull()?.id
-                ?: "moviebox"
+                ?: "hdplay4u"
         } else {
             serverId
         }
@@ -624,6 +627,9 @@ fun MoviePlayerScreen(
                     launch(kotlinx.coroutines.Dispatchers.IO) {
                         if (srv.id in verifiedServerIds) return@launch
                         gate.acquire()
+                        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                            probingServerIds = probingServerIds + srv.id
+                        }
                         try {
                             val probeTimeoutMs = if (srv.id in setOf("hdhub4u", "4khdhub", "uhdmovies", "moviesdrive", "moviesmod")) 22_000L else 12_000L
                             val res = kotlinx.coroutines.withTimeoutOrNull(probeTimeoutMs) {
@@ -647,6 +653,9 @@ fun MoviePlayerScreen(
                                 }
                             }
                         } finally {
+                            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                                probingServerIds = probingServerIds - srv.id
+                            }
                             gate.release()
                         }
                     }
@@ -1697,10 +1706,10 @@ fun MoviePlayerScreen(
                                             )
                                         }
                                     }
-                                    visibleServers.filter { srv ->
-                                        !srv.isDirect || srv.id in verifiedServerIds || srv.id == selectedServerId
-                                    }.forEach { srv ->
+                                    visibleServers.forEach { srv ->
                                         val isSel = srv.id == selectedServerId
+                                        val isProbing = srv.id in probingServerIds || (isSel && isLoadingStream)
+                                        val isFound = srv.id in verifiedServerIds || (isSel && !isLoadingStream && streamResult?.success == true)
                                         Row(
                                             modifier = Modifier
                                                 .fillMaxWidth()
@@ -1721,12 +1730,38 @@ fun MoviePlayerScreen(
                                             horizontalArrangement = Arrangement.SpaceBetween,
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
-                                            Text(
-                                                text = srv.label,
-                                                color = if (isSel) Color.White else Color(0xFFD0D0D8),
-                                                fontSize = 13.sp,
-                                                fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium
-                                            )
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                            ) {
+                                                Text(
+                                                    text = srv.label,
+                                                    color = if (isSel) Color.White else Color(0xFFD0D0D8),
+                                                    fontSize = 13.sp,
+                                                    fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium
+                                                )
+                                                if (srv.isDirect) {
+                                                    when {
+                                                        isProbing -> CircularProgressIndicator(
+                                                            modifier = Modifier.size(10.dp),
+                                                            strokeWidth = 1.4.dp,
+                                                            color = Color.White
+                                                        )
+                                                        isFound -> Box(
+                                                            modifier = Modifier
+                                                                .size(6.dp)
+                                                                .clip(CircleShape)
+                                                                .background(Color.White)
+                                                        )
+                                                        else -> Box(
+                                                            modifier = Modifier
+                                                                .size(6.dp)
+                                                                .clip(CircleShape)
+                                                                .background(Color(0xFF6B6B73))
+                                                        )
+                                                    }
+                                                }
+                                            }
                                             if (isSel) {
                                                 Icon(
                                                     Icons.Default.Check,
@@ -2666,16 +2701,14 @@ fun MoviePlayerScreen(
                                     val installedExtServerIds = remember(installedExtensions) {
                                         installedExtensions.map { it.serverId.lowercase() }.toSet()
                                     }
-                                    val preInstalledServers = remember(visibleServers, installedExtServerIds, verifiedServerIds, selectedServerId) {
+                                    val preInstalledServers = remember(visibleServers, installedExtServerIds) {
                                         visibleServers.filter { srv ->
-                                            srv.id.lowercase() !in installedExtServerIds &&
-                                                (!srv.isDirect || srv.id in verifiedServerIds || srv.id == selectedServerId)
+                                            srv.id.lowercase() !in installedExtServerIds
                                         }
                                     }
-                                    val installedExtServers = remember(visibleServers, installedExtServerIds, verifiedServerIds, selectedServerId) {
+                                    val installedExtServers = remember(visibleServers, installedExtServerIds) {
                                         visibleServers.filter { srv ->
-                                            srv.id.lowercase() in installedExtServerIds &&
-                                                (!srv.isDirect || srv.id in verifiedServerIds || srv.id == selectedServerId)
+                                            srv.id.lowercase() in installedExtServerIds
                                         }
                                     }
                                     var serverTabPage by remember(pageServerMenuOpen) {
@@ -2769,14 +2802,43 @@ fun MoviePlayerScreen(
                                         )
                                         preInstalledServers.forEach { srv ->
                                             val sel = srv.id == selectedServerId
+                                            val isProbing = srv.id in probingServerIds || (sel && isLoadingStream)
+                                            val isFound = srv.id in verifiedServerIds || (sel && !isLoadingStream && streamResult?.success == true)
                                             DropdownMenuItem(
                                                 text = {
-                                                    Text(
-                                                        text = srv.label,
-                                                        fontSize = 13.sp,
-                                                        fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium,
-                                                        color = if (sel) playerTextPrimary else playerTextSecondary
-                                                    )
+                                                    Row(
+                                                        modifier = Modifier.fillMaxWidth(),
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.SpaceBetween
+                                                    ) {
+                                                        Text(
+                                                            text = srv.label,
+                                                            fontSize = 13.sp,
+                                                            fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium,
+                                                            color = if (sel) playerTextPrimary else playerTextSecondary
+                                                        )
+                                                        if (srv.isDirect) {
+                                                            when {
+                                                                isProbing -> CircularProgressIndicator(
+                                                                    modifier = Modifier.size(10.dp),
+                                                                    strokeWidth = 1.4.dp,
+                                                                    color = Color.White
+                                                                )
+                                                                isFound -> Box(
+                                                                    modifier = Modifier
+                                                                        .size(6.dp)
+                                                                        .clip(CircleShape)
+                                                                        .background(Color.White)
+                                                                )
+                                                                else -> Box(
+                                                                    modifier = Modifier
+                                                                        .size(6.dp)
+                                                                        .clip(CircleShape)
+                                                                        .background(Color(0xFF6B6B73))
+                                                                )
+                                                            }
+                                                        }
+                                                    }
                                                 },
                                                 onClick = {
                                                     pageServerMenuOpen = false

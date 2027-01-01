@@ -1129,7 +1129,6 @@ fun CommunityScreen(
 
     // Room pulse bottom sheet
     var showPulseSheet by remember { mutableStateOf(false) }
-    var fireworkTriggerCount by remember { mutableIntStateOf(0) }
 
     // Hall of Hunters ranking leaderboard sheet
     var showLeaderboardSheet by remember { mutableStateOf(false) }
@@ -1198,13 +1197,20 @@ fun CommunityScreen(
     // Like message action -> ❤️ reaction over WebSocket
     fun onLikePost(msg: CommunityMessage) {
         if (likedMsgIds[msg.id] == true) return
-        val token = vm.supabaseRepo.getAuthToken()
-        if (token.isNullOrBlank()) {
+        val isSignedIn = vm.authState is AuthState.LoggedIn || !vm.supabaseRepo.getAuthToken().isNullOrBlank()
+        if (!isSignedIn) {
             Toast.makeText(context, "Log in to react", Toast.LENGTH_SHORT).show()
             return
         }
         likedMsgIds[msg.id] = true
-        roomSocket.toggleReaction(msg.id, "❤️")
+        if (vm.supabaseRepo.getAuthToken().isNullOrBlank()) {
+            scope.launch {
+                vm.supabaseRepo.getValidAuthToken(false)
+                roomSocket.toggleReaction(msg.id, "❤️")
+            }
+        } else {
+            roomSocket.toggleReaction(msg.id, "❤️")
+        }
     }
 
     // Send message action via Cloudflare WebSocket
@@ -1212,8 +1218,8 @@ fun CommunityScreen(
         val rawContent = inputText.trim()
         if (rawContent.isBlank() && selectedGifItem == null) return
         if (isSending) return
-        val token = vm.supabaseRepo.getAuthToken()
-        if (token.isNullOrBlank()) {
+        val isSignedIn = vm.authState is AuthState.LoggedIn || !vm.supabaseRepo.getAuthToken().isNullOrBlank()
+        if (!isSignedIn) {
             Toast.makeText(context, "Could not send message. Please log in.", Toast.LENGTH_SHORT).show()
             return
         }
@@ -1244,9 +1250,6 @@ fun CommunityScreen(
             Toast.makeText(context, "Reconnecting to chat… try again in a second", Toast.LENGTH_SHORT).show()
             return
         }
-        if (content.contains(Regex("""happy\s+new\s+year|happy\s+202[67]""", RegexOption.IGNORE_CASE))) {
-            fireworkTriggerCount++
-        }
         inputText = ""
         taggedAnime = null
         replyTarget = null
@@ -1276,12 +1279,19 @@ fun CommunityScreen(
     // Toggle an emoji reaction via WebSocket
     fun onReact(msg: CommunityMessage, emoji: String) {
         if (msg.isPending) return
-        val token = vm.supabaseRepo.getAuthToken()
-        if (token.isNullOrBlank()) {
+        val isSignedIn = vm.authState is AuthState.LoggedIn || !vm.supabaseRepo.getAuthToken().isNullOrBlank()
+        if (!isSignedIn) {
             Toast.makeText(context, "Log in to react", Toast.LENGTH_SHORT).show()
             return
         }
-        roomSocket.toggleReaction(msg.id, emoji)
+        if (vm.supabaseRepo.getAuthToken().isNullOrBlank()) {
+            scope.launch {
+                vm.supabaseRepo.getValidAuthToken(false)
+                roomSocket.toggleReaction(msg.id, emoji)
+            }
+        } else {
+            roomSocket.toggleReaction(msg.id, emoji)
+        }
     }
 
     fun jumpTo(id: String) {
@@ -2039,8 +2049,7 @@ fun CommunityScreen(
                                                                     isMe = isMe,
                                                                     revealedSpoilers = revealedSpoilers,
                                                                     textColor = msgTextColor,
-                                                                    onMentionClick = { handle -> onOpenUserProfile?.invoke(handle) },
-                                                                    onNewYearClick = { fireworkTriggerCount++ }
+                                                                    onMentionClick = { handle -> onOpenUserProfile?.invoke(handle) }
                                                                 )
                                                                 is CmSeg.Media -> CmMediaBlock(seg)
                                                                 is CmSeg.Emoji -> {
@@ -2776,7 +2785,6 @@ fun CommunityScreen(
                 }
             }
         }
-        com.nyyrox.aniverse.ui.components.NewYearFireworkOverlay(triggerCount = fireworkTriggerCount)
     }
 
     // ------------------------------------------------------------- Long-press message menu
@@ -3306,23 +3314,6 @@ private fun cmFormatInline(
                     )
                     pushLink(link)
                     pushStyle(androidx.compose.ui.text.SpanStyle(color = mentionColor, fontWeight = FontWeight.Bold))
-                    append(tok)
-                    pop()
-                    pop()
-                }
-                tok.lowercase().startsWith("happy ") -> {
-                    val link = androidx.compose.ui.text.LinkAnnotation.Clickable(
-                        tag = "newyear_${m.range.first}",
-                        linkInteractionListener = { onNewYearClick?.invoke() }
-                    )
-                    pushLink(link)
-                    pushStyle(
-                        androidx.compose.ui.text.SpanStyle(
-                            color = Color(0xFFFFD27A),
-                            fontWeight = FontWeight.ExtraBold,
-                            textDecoration = androidx.compose.ui.text.style.TextDecoration.Underline
-                        )
-                    )
                     append(tok)
                     pop()
                     pop()

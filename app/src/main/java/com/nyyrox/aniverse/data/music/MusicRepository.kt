@@ -1930,9 +1930,13 @@ object MusicRepository {
         playJob?.cancel()
         exoPlayer?.stop()
         exoPlayer?.clearMediaItems()
+        appContext?.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            ?.edit()?.remove("saved_queue")?.apply()
         _playerState.update {
             it.copy(
                 currentSong = null,
+                queue = emptyList(),
+                queueIndex = 0,
                 isPlaying = false,
                 isLoading = false,
                 positionMs = 0L,
@@ -2086,7 +2090,7 @@ object MusicRepository {
             val st = _playerState.value
             if (st.on(MusicFlag.PersistentQueue) && st.currentSong == null && saved != null && saved.songs.isNotEmpty()) {
                 val index = (saved.name.toIntOrNull() ?: 0).coerceIn(0, saved.songs.lastIndex)
-                _playerState.update { it.copy(queue = saved.songs, queueIndex = index, currentSong = saved.songs[index]) }
+                _playerState.update { it.copy(queue = saved.songs, queueIndex = index) }
             }
             var last: Pair<List<SongItem>, Int>? = null
             _playerState.collect {

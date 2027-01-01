@@ -2334,40 +2334,38 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         watchlist = storage.getWatchlist()
         movieBookmarks = storage.getMovieBookmarks()
 
-        // Daily cloud sync check (only upserts to Supabase once per 24 hours)
+        // Cloud sync immediately (debounced 3s) whenever episode progress updates
+        scheduleCloudSyncAfterProgress()
 
-        syncDailyToCloudIfDue()
-
-        // Auto-sync watchlist progress to connected trackers
-
-        if (isInWatchlist(anime.id)) {
-
-            syncWatchlistItemToTrackers(anime.id, anime.idMal)
-
-        } else if (trackerSettings.syncOnEpisodeComplete) {
-
-            // Push episode progress to tracker even if not explicitly bookmarked
-
-            viewModelScope.launch {
-
-                TrackerSyncManager.pushWatchlistUpdate(
-
-                    storage = storage,
-
-                    animeId = anime.id,
-
-                    malId = anime.idMal,
-
-                    status = "watching",
-
-                    progress = episode,
-
-                    score = anime.score?.toDouble()
-
-                )
-
+        // Auto-sync watchlist progress to connected trackers (throttled per anime+episode to prevent 429s)
+        val item = getWatchlistItem(anime.id)
+        val effectiveProgress = maxOf(item?.progressEpisode ?: 0, episode)
+        val prevPushed = lastTrackerSyncedProgress[anime.id] ?: -1
+        if (effectiveProgress > prevPushed) {
+            lastTrackerSyncedProgress[anime.id] = effectiveProgress
+            if (item != null) {
+                viewModelScope.launch {
+                    TrackerSyncManager.pushWatchlistUpdate(
+                        storage = storage,
+                        animeId = anime.id,
+                        malId = anime.idMal,
+                        status = item.status,
+                        progress = effectiveProgress,
+                        score = item.score?.toDouble()
+                    )
+                }
+            } else if (trackerSettings.syncOnEpisodeComplete) {
+                viewModelScope.launch {
+                    TrackerSyncManager.pushWatchlistUpdate(
+                        storage = storage,
+                        animeId = anime.id,
+                        malId = anime.idMal,
+                        status = "watching",
+                        progress = effectiveProgress,
+                        score = anime.score?.toDouble()
+                    )
+                }
             }
-
         }
 
         // ── Watchtime-based EXP ─────────────────────────────────────────────
@@ -8245,6 +8243,27 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             isCloudSyncing = false
         }
 
+    }
+
+    private val lastTrackerSyncedProgress = java.util.concurrent.ConcurrentHashMap<Int, Int>()
+    private var pendingCloudSyncJob: kotlinx.coroutines.Job? = null
+
+    fun scheduleCloudSyncAfterProgress() {
+        val currentUserId = (authState as? AuthState.LoggedIn)?.userId
+            ?: userProfile.id?.takeIf { it.isNotBlank() && it != "guest" }
+            ?: supabaseRepo.getCurrentUserId()
+            ?: return
+        pendingCloudSyncJob?.cancel()
+        pendingCloudSyncJob = viewModelScope.launch(Dispatchers.IO) {
+            kotlinx.coroutines.delay(3_000L)
+            try {
+                storage.setLastCloudSyncTimestamp(System.currentTimeMillis())
+                syncToCloud(currentUserId)
+                performSyncTimeSpentAndReadingToCloud(currentUserId)
+            } catch (e: Exception) {
+                e.printStackTrace()
+            }
+        }
     }
 
     fun syncDailyToCloudIfDue(force: Boolean = false) {

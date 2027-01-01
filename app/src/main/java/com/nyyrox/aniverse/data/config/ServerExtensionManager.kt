@@ -122,7 +122,7 @@ object ServerExtensionManager {
         ),
         ExtensionSpec(
             id = "flixcloud",
-            name = "FlixCloud",
+            name = "FlixCloud 1",
             providerKey = "flixcloud"
         ),
         ExtensionSpec(

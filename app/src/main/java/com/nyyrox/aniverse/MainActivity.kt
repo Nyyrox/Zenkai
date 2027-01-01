@@ -314,15 +314,15 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
                 }
             }
             CompositionLocalProvider(LocalDensity provides fixedDensity) {
-                val showNewYearSplash = androidx.compose.runtime.saveable.rememberSaveable {
+                val showSplash = androidx.compose.runtime.saveable.rememberSaveable {
                     mutableStateOf(true)
                 }
                 Box(Modifier.fillMaxSize()) {
                     App(deepLinkUri = deepLinkUriState.value)
                     com.nyyrox.aniverse.player.MiniPlayerHost()
-                    if (showNewYearSplash.value) {
-                        com.nyyrox.aniverse.ui.components.NewYearSplash {
-                            showNewYearSplash.value = false
+                    if (showSplash.value) {
+                        com.nyyrox.aniverse.ui.components.ZenkaiLogoSplash {
+                            showSplash.value = false
                         }
                     }
                 }

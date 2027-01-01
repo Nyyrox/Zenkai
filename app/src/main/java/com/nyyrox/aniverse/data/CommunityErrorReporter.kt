@@ -51,7 +51,13 @@ object CommunityErrorReporter {
 
     fun getRecentLogsBlock(maxLines: Int = 25): String {
         val list = recentLogs.toList().takeLast(maxLines)
-        return if (list.isEmpty()) "(no recent in-app error events recorded)" else list.joinToString("\n")
+        if (list.isNotEmpty()) return list.joinToString("\n")
+        val logcatTail = captureRuntimeLogcat(maxLines)
+        return if (logcatTail.startsWith("(empty") || logcatTail.startsWith("(logcat unavailable")) {
+            "(no recent in-app error events recorded)"
+        } else {
+            logcatTail.lines().takeLast(maxLines).joinToString("\n")
+        }
     }
 
     fun captureRuntimeLogcat(maxLines: Int = 250): String {
