@@ -2280,10 +2280,8 @@ fun CinePlayerView(
             val hasDrm = !props.drmScheme.isNullOrBlank()
             val isHlsStream = !isDashStream && (props.isHls || stream.isHls || playUrl.contains(".m3u8", ignoreCase = true))
             val isMp4Stream = !isHlsStream && !isDashStream && !isRtspStream
-            val isRemoteEdgeProxy = playUrl.contains("webpage-launchpad.lovable.app/api/public/proxy", ignoreCase = true) ||
-                playUrl.contains("zenkai.cfd/api/flixcloud/m3u8", ignoreCase = true)
-            val useProxyForStream = !isLocalFile && !isAlreadyProxy && !isRemoteEdgeProxy && !isTrailerMode && !isDashStream && !isRtspStream && !hasDrm
-            val finalPlayUrl = if (!useProxyForStream) {
+            val useProxyForStream = !isDashStream && !isRtspStream && !hasDrm && (props.useStreamProxy || (!isDirectStream && !isMp4Stream))
+            val finalPlayUrl = if (isLocalFile || isAlreadyProxy || isTrailerMode || (!useProxyForStream && (isDirectStream || isMp4Stream || isDashStream || isRtspStream || hasDrm))) {
                 playUrl
             } else {
                 val hlsHeaders = if (isHlsStream) effectiveHeaders + ("X-Is-Hls" to "1") else effectiveHeaders
