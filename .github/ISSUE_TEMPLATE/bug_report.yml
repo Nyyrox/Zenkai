@@ -1,0 +1,34 @@
+name: Bug Report
+description: Report a crash, playback issue, or UI bug in Zenkai or Zenkai TV
+title: "[Bug]: "
+labels: ["bug", "triage"]
+body:
+  - type: dropdown
+    id: platform
+    attributes:
+      label: App / Platform
+      options:
+        - Zenkai Mobile / Tablet (app)
+        - Zenkai TV (zenkai-2.0)
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: App Version & Device
+      placeholder: "e.g., Zenkai 1.8.5 on Android 16 / Fire TV Stick 4K"
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: Clear description of the bug and steps to reproduce.
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Crash Report / Logs (optional)
+      description: Paste any in-app crash report (remove personal tokens if any).
+      render: text

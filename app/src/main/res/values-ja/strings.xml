@@ -1,0 +1,23 @@
+<resources>
+    <string name="app_name">Zenkai</string>
+    <string name="player_episodes_header">エピソード</string>
+    <string name="player_now_playing">再生中</string>
+    <string name="player_synopsis_more">もっと見る</string>
+    <string name="player_synopsis_less">閉じる</string>
+    <string name="player_action_download">ダウンロード</string>
+    <string name="player_action_mark_watched">視聴済みにする</string>
+    <string name="player_action_share">共有</string>
+    <string name="player_action_download_all">すべてダウンロード</string>
+    <string name="player_action_retry">再試行</string>
+    <string name="player_action_lock">ロック</string>
+    <string name="player_action_unlock">ロック解除</string>
+    <string name="player_action_settings">設定</string>
+    <string name="player_action_quality">画質</string>
+    <string name="player_action_subtitles">字幕</string>
+    <string name="player_action_audio_track">音声トラック</string>
+    <string name="player_action_speed">再生速度</string>
+    <string name="player_action_play">再生</string>
+    <string name="player_action_pause">一時停止</string>
+    <string name="player_action_back">戻る</string>
+    <string name="player_action_close">閉じる</string>
+</resources>

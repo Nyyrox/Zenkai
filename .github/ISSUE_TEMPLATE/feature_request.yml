@@ -1,0 +1,29 @@
+name: Feature Request
+description: Suggest a new feature, UI improvement, or enhancement
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Target App
+      options:
+        - Zenkai Mobile / Tablet (app)
+        - Zenkai TV (zenkai-2.0)
+        - Both
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or Motivation
+      description: What problem does this solve?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed Solution
+      description: How should this work from a user perspective?
+    validations:
+      required: true

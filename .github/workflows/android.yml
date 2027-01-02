@@ -1,0 +1,124 @@
+name: Official Release (zenkai-app & zenkai-tv)
+
+# Official signed releases run ONLY via manual dispatch or maintainer-pushed version tags.
+# External pull requests never trigger this workflow and never receive signing secrets.
+on:
+  push:
+    tags: [ 'v*' ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release-zenkai-app:
+    name: Official Release — zenkai-app
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Gradle 8.13
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.13'
+
+      - name: Decode Official Release Keystore (if configured)
+        env:
+          KEYSTORE_B64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then
+            mkdir -p keystore
+            echo "$KEYSTORE_B64" | base64 --decode > keystore/zenkai-release.jks
+          fi
+
+      - name: Build Release APK (zenkai-app)
+        env:
+          RELEASE_KEYSTORE_FILE: keystore/zenkai-release.jks
+          RELEASE_KEYSTORE_PASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
+          RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+        run: ./gradlew --no-daemon :app:assembleRelease
+
+      - name: Upload zenkai-app Release APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: zenkai-app-release
+          path: app/build/outputs/apk/release/*.apk
+          if-no-files-found: error
+          retention-days: 7
+
+  release-zenkai-tv:
+    name: Official Release — zenkai-tv
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Gradle 8.13
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.13'
+
+      - name: Decode Official TV Keystore (if configured)
+        env:
+          TV_KEYSTORE_B64: ${{ secrets.TV_RELEASE_KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$TV_KEYSTORE_B64" ]; then
+            mkdir -p zenkai-2.0/keystore
+            echo "$TV_KEYSTORE_B64" | base64 --decode > zenkai-2.0/keystore/zenkai-tv-release.jks
+          fi
+
+      - name: Build Release APK (zenkai-tv)
+        working-directory: zenkai-2.0
+        env:
+          RELEASE_KEYSTORE_FILE: keystore/zenkai-tv-release.jks
+          RELEASE_KEYSTORE_PASSWORD: ${{ secrets.TV_RELEASE_KEYSTORE_PASSWORD }}
+          RELEASE_KEY_ALIAS: ${{ secrets.TV_RELEASE_KEY_ALIAS }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.TV_RELEASE_KEY_PASSWORD }}
+        run: ./gradlew --no-daemon :app:assembleRelease
+
+      - name: Upload zenkai-tv Release APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: zenkai-tv-release
+          path: zenkai-2.0/app/build/outputs/apk/release/*.apk
+          if-no-files-found: error
+          retention-days: 7
+
+  publish-release:
+    name: Publish Official GitHub Release
+    needs: [ release-zenkai-app, release-zenkai-tv ]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download zenkai-app APK
+        uses: actions/download-artifact@v4
+        with:
+          name: zenkai-app-release
+          path: dist/zenkai-app
+
+      - name: Download zenkai-tv APK
+        uses: actions/download-artifact@v4
+        with:
+          name: zenkai-tv-release
+          path: dist/zenkai-tv
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/zenkai-app/*.apk
+            dist/zenkai-tv/*.apk

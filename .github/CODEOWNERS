@@ -1,0 +1,14 @@
+# Default owner for all files — requires maintainer approval for every PR.
+* @mahfoozzzzz @Nyyrox
+
+# Critical build, signing, security, and CI/CD paths
+/.github/ @mahfoozzzzz @Nyyrox
+/gradle/ @mahfoozzzzz @Nyyrox
+/gradle.properties @mahfoozzzzz @Nyyrox
+/build.gradle.kts @mahfoozzzzz @Nyyrox
+/app/build.gradle.kts @mahfoozzzzz @Nyyrox
+/zenkai-2.0/app/build.gradle.kts @mahfoozzzzz @Nyyrox
+/SECURITY.md @mahfoozzzzz @Nyyrox
+/LICENSE @mahfoozzzzz @Nyyrox
+/contributors.json @mahfoozzzzz @Nyyrox
+/CONTRIBUTORS.md @mahfoozzzzz @Nyyrox

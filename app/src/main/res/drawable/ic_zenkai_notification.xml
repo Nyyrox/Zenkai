@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="48"
+    android:viewportHeight="48">
+    <!-- Exact swept-wing Zenkai Z logo from assets/zenkai-logo-transparent.svg (monochrome white silhouette for dark/light mode SystemUI tinting) -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M38.24,12.63 L16.98,12.63 L10.61,20.14 L17.33,15.46 L29.97,15.46 L2.00,35.22 L30.72,35.22 L37.54,27.51 L30.37,32.39 L11.31,32.39 Z" />
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M46.00,12.63 L41.37,12.63 L14.34,31.39 L18.97,31.39 Z" />
+</vector>

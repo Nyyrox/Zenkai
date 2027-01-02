@@ -1,0 +1,47 @@
+{
+  "project_info": {
+    "project_number": "762562909877",
+    "project_id": "zenkai-web",
+    "storage_bucket": "zenkai-web.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:762562909877:android:39e6e38c0e1a979987a8c7",
+        "android_client_info": {
+          "package_name": "com.nyyrox.aniverse"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "762562909877-bh38mq2lo5hvkropomurbkhpubub53o2.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.nyyrox.aniverse",
+            "certificate_hash": "c3807fd699f1b7f642d36da23c25fd8ef8297f93"
+          }
+        },
+        {
+          "client_id": "762562909877-ensgo6bk5nhjn8l8alp8sdn6b2h56k6p.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyClQIRU52-ReL9KDIl1ryHB_KQ3_gM3rCc"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "762562909877-ensgo6bk5nhjn8l8alp8sdn6b2h56k6p.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
